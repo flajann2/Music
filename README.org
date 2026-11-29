@@ -26,6 +26,9 @@ the roughly 240 MB soundfont before its MIDI port appears:
 fluidsynth -a pipewire -m alsa_seq -g 0.6 -o synth.reverb.room-size=0.9 -o synth.reverb.width=100 -o synth.reverb.level=0.9 -is /usr/share/soundfonts/SGM-V2.01.sf2
 #+end_src
 
+Or set it up once as a background service that starts at login: see
+[[*Running FluidSynth as a service]].
+
 Then, in another terminal:
 
 #+begin_src fish
@@ -134,18 +137,61 @@ a voltage to drive a VCA or filter.
 - *Gain.* =-g 0.6= leaves headroom for the swells; raise it if playback
   is quiet.
 
-To run FluidSynth in the background instead, use its systemd user
-service. Put the settings in =~/.config/fluidsynth=:
+* Running FluidSynth as a service
 
-#+begin_src conf
-SOUND_FONT=/usr/share/soundfonts/SGM-V2.01.sf2
-OTHER_OPTS="-a pipewire -m alsa_seq -g 0.6 -o synth.reverb.room-size=0.9 -o synth.reverb.width=100 -o synth.reverb.level=0.9"
-#+end_src
+Rather than keeping a terminal open, run FluidSynth in the background
+with its systemd user service, so it starts at login with SGM loaded.
+A drop-in override sets the full command line, so it works whatever the
+packaged unit reads its settings from (on some systems
+=~/.config/fluidsynth= is a directory, which rules out the usual
+settings file).
 
-and start it now and at every login:
+Create the override:
 
 #+begin_src fish
-systemctl --user enable --now fluidsynth.service
+mkdir -p ~/.config/systemd/user/fluidsynth.service.d
+printf '%s\n' '[Service]' 'EnvironmentFile=' 'ExecStart=' 'ExecStart=/usr/bin/fluidsynth -is -a pipewire -m alsa_seq -g 0.6 -o synth.reverb.room-size=0.9 -o synth.reverb.width=100 -o synth.reverb.level=0.9 /usr/share/soundfonts/SGM-V2.01.sf2' > ~/.config/systemd/user/fluidsynth.service.d/override.conf
+#+end_src
+
+That writes =~/.config/systemd/user/fluidsynth.service.d/override.conf=:
+
+#+begin_src conf
+[Service]
+EnvironmentFile=
+ExecStart=
+ExecStart=/usr/bin/fluidsynth -is -a pipewire -m alsa_seq -g 0.6 -o synth.reverb.room-size=0.9 -o synth.reverb.width=100 -o synth.reverb.level=0.9 /usr/share/soundfonts/SGM-V2.01.sf2
+#+end_src
+
+The empty =EnvironmentFile== and =ExecStart== lines clear the packaged
+settings before the new command replaces them.
+
+Load it, and start it now and at every login:
+
+#+begin_src fish
+systemctl --user daemon-reload; and systemctl --user enable --now fluidsynth.service
+#+end_src
+
+Check that it is running and that its MIDI port is there. SGM takes a
+few seconds to load:
+
+#+begin_src fish
+systemctl --user status fluidsynth.service; and aconnect -o
+#+end_src
+
+=FLUID Synth= should be listed; =cabal run Music -- play zarathustra=
+then finds it on its own.
+
+Day to day:
+
+#+begin_src fish
+# after editing override.conf (another soundfont, more reverb, …)
+systemctl --user daemon-reload; and systemctl --user restart fluidsynth.service
+
+# stop it, e.g. while sending MIDI to VCV Rack instead
+systemctl --user stop fluidsynth.service
+
+# if it fails to start or there is no sound
+journalctl --user -u fluidsynth.service -e
 #+end_src
 
 * Testing
