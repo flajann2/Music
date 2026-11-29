@@ -14,4 +14,8 @@
   layer and swells in =stargate=, crescendo in =zarathustra=.
 - Per-piece reverb (CC 91) and =--reverb=; =zarathustra= orchestrated
   for twelve parts.
+- =render= command: Standard MIDI File export (=Music.MIDI.File=) and
+  float rendering through FluidSynth, normalised to -1 dBFS 24-bit WAV
+  (=Music.Render=); =scaleEnvelope=; =zarathustra= lowered ~12 dB so it no
+  longer clips; live gain is now 0.2.
 - Real-time MIDI over the ALSA sequencer; =Music= CLI with three pieces.

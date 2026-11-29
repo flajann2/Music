@@ -11,6 +11,8 @@ module Music.Play
   , printNotes
   , schedule
   , Action (..)
+  , channels
+  , programsFor
 
     -- * What can be played
   , Playable (..)
@@ -222,7 +224,7 @@ playWith cfg music = withOutput "haskell-music" $ \out -> do
 
   let nVoices = length (toVoices music)
       used = take nVoices channels
-      programs = take nVoices (extend (cfgPrograms cfg))
+      programs = programsFor cfg nVoices
   forM_ (zip used programs) $ \(ch, prog) -> do
     sendShort out (0xC0 + ch) prog 0
     sendShort out (0xB0 + ch) 11 127 -- expression full until a swell says otherwise
@@ -285,8 +287,13 @@ playWith cfg music = withOutput "haskell-music" $ \out -> do
           sendShort out (0xB0 + ch) 11 127 -- expression back to full
 
   loop 0 Set.empty (schedule cfg music) `finally` allOff
+
+-- | The General MIDI program for each of @n@ voices; voices beyond the
+-- configured list reuse its last entry (or piano).
+programsFor :: PlayConfig -> Int -> [Int]
+programsFor cfg n = take n (ps <> repeat (foldl (\_ p -> p) 0 ps))
   where
-    extend ps = ps <> repeat (foldl (\_ p -> p) 0 ps)
+    ps = cfgPrograms cfg
 
 -- | Pick the port to play on.
 choosePort :: Maybe String -> [MidiPort] -> Either String MidiPort
@@ -348,7 +355,7 @@ printNotes cfg music = do
       (showTime t) ch (showTime (soundDuration s))
       (unwords (fmap (noteName . fromMidi) (soundPitches s)))
   unless (null (drop (length shown) ns)) $
-    putStrLn "… (truncated; use --until)"
+    putStrLn "... (truncated; use --until)"
   where
     showTime :: Time -> String
     showTime r

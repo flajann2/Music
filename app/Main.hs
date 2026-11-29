@@ -6,6 +6,7 @@ import qualified Ex.StarGate
 import qualified Ex.Tintinnabuli
 import qualified Ex.Zarathustra
 import Music
+import Music.Render
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -28,6 +29,7 @@ usage =
     , "  Music ports                       list MIDI ports you can play to"
     , "  Music play  PIECE [OPTIONS]       play in real time over ALSA MIDI"
     , "  Music print PIECE [OPTIONS]       print the notes instead"
+    , "  Music render PIECE [OPTIONS]      write PIECE.mid and a normalised PIECE.wav"
     , ""
     , "Options:"
     , "  --bpm N        tempo in quarter notes per minute"
@@ -35,6 +37,11 @@ usage =
     , "  --until T      stop at T whole notes (e.g. 8 or 33/4)"
     , "  --velocity V   MIDI velocity, 1-127"
     , "  --reverb R     reverb amount, 0-127"
+    , ""
+    , "Render options:"
+    , "  --out FILE         WAV file to write (default PIECE.wav)"
+    , "  --soundfont FILE   .sf2 to render with (default SGM, else FluidR3)"
+    , "  --midi-only        only write the .mid file"
     ]
 
 main :: IO ()
@@ -45,6 +52,18 @@ main = do
     ["ports"] -> showPorts
     "play" : name : opts -> withPiece name opts playWith
     "print" : name : opts -> withPiece name opts printNotes
+    "render" : name : opts -> do
+      let (out, opts1) = takeOpt "--out" opts
+          (sf, opts2) = takeOpt "--soundfont" opts1
+          midiOnly = "--midi-only" `elem` opts2
+          rest' = filter (/= "--midi-only") opts2
+      withPiece name rest' $ \cfg music -> do
+        let midiPath = name <> ".mid"
+            wavPath = maybe (name <> ".wav") id out
+            rc = maybe defaultRender (\f -> defaultRender {renderSoundfonts = [f]}) sf
+        if midiOnly
+          then writeMidiFile cfg midiPath music >> putStrLn ("Wrote " <> midiPath)
+          else renderPiece rc cfg midiPath wavPath music
     _ -> putStr usage
   where
     describe p = putStrLn (pad 14 (pieceName p) <> pieceDescription p)
@@ -76,6 +95,14 @@ parseOpts ("--reverb" : v : more) cfg = do
   r <- readArg "--reverb" v
   parseOpts more cfg {cfgReverb = max 0 (min 127 r)}
 parseOpts (o : _) _ = Left ("Unknown option " <> o)
+
+-- | Pull @--flag VALUE@ out of an argument list.
+takeOpt :: String -> [String] -> (Maybe String, [String])
+takeOpt flag = go
+  where
+    go (f : v : more) | f == flag = (Just v, more)
+    go (x : more) = fmap (x :) (go more)
+    go [] = (Nothing, [])
 
 readArg :: Read a => String -> String -> Either String a
 readArg flag v = maybe (Left ("Bad value for " <> flag <> ": " <> v)) Right (readMaybe v)

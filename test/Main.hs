@@ -4,13 +4,19 @@
 module Main (main) where
 
 import Control.Monad (unless)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Builder as B
+import qualified Data.ByteString.Lazy as BL
 import Data.IORef
 import qualified Ex.Chorale
 import qualified Ex.DyadExpansion
 import Ex.Tintinnabuli (superior)
 import qualified Ex.StarGate
 import qualified Ex.Zarathustra
+import GHC.Float (castFloatToWord32)
 import Music
+import Music.Render (normalizeWav)
+import System.Directory (getTemporaryDirectory, removeFile)
 import System.Exit (exitFailure)
 
 main :: IO ()
@@ -130,6 +136,38 @@ main = do
     all (\s -> soundOnset s + soundDuration s <= 44) (concat sgVoices)
   check "stargate: the corridor is a tight cluster" True $
     let (_, w) = Ex.StarGate.band 24 in w <= 4
+
+  -- MIDI files ---------------------------------------------------------
+  check "vlq encodes like the MIDI spec" [[0], [0x7F], [0x81, 0], [0xFF, 0x7F], [0x81, 0x80, 0x80, 0]] $
+    fmap vlq [0, 127, 128, 0x3FFF, 0x200000]
+  let chorMidi = BL.toStrict (midiFileBytes defaultConfig Ex.Chorale.song)
+  check "MIDI header: format 1, tempo track + 4 voices, 480 ticks" (BS.pack ([77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 5, 1, 0xE0])) $
+    BS.take 14 chorMidi
+  check "MIDI file has one note-on per scheduled pitch" 80 $
+    length [() | (_, _, Start s) <- schedule defaultConfig Ex.Chorale.song, _ <- soundPitches s]
+
+  -- Rendering ----------------------------------------------------------
+  tmp <- getTemporaryDirectory
+  let floatIn = tmp <> "/music-test-float.wav"
+      pcmOut = tmp <> "/music-test-pcm.wav"
+      samples = [0.5, -0.25, 0.125, -0.5] :: [Float]
+      floatWav =
+        B.string7 "RIFF" <> B.word32LE (36 + 16) <> B.string7 "WAVE"
+          <> B.string7 "fmt " <> B.word32LE 16 <> B.word16LE 3 <> B.word16LE 2
+          <> B.word32LE 48000 <> B.word32LE (48000 * 8) <> B.word16LE 8 <> B.word16LE 32
+          <> B.string7 "data" <> B.word32LE 16
+          <> foldMap (B.word32LE . castFloatToWord32) samples
+  BL.writeFile floatIn (B.toLazyByteString floatWav)
+  gain <- normalizeWav (-6.0206) floatIn pcmOut
+  out <- BS.readFile pcmOut
+  let s24 i = let b k = fromIntegral (BS.index out (44 + 3 * i + k)) :: Int
+                  v = b 0 + 256 * b 1 + 65536 * b 2
+               in if v >= 8388608 then v - 16777216 else v
+  check "normalize: peak 0.5 is already at -6 dB, so gain is ~0" 0 (round (gain * 100) :: Int)
+  check "normalize: writes 24-bit PCM with the samples in proportion" [4194304, -2097152, 1048576, -4194304] $
+    fmap (\i -> round (fromIntegral (s24 i) / 2 :: Double) * 2) [0 .. 3]
+  check "normalize: 24-bit header" (1, 24) (BS.index out 20, BS.index out 34)
+  mapM_ removeFile [floatIn, pcmOut]
 
   n <- readIORef failures
   unless (n == 0) $ do

@@ -146,20 +146,25 @@ stringSwell = envelope [(0, 0.6), (7, 0.7), (10, 1)]
 
 song :: [Swelled (Horizontal [Note 12])]
 song =
-  [ swell (envelope [(0, 0), (1, 0.5), (7, 0.6), (10, 1)]) organ
-  , swell (envelope [(0, 0), (1, 0.6), (7, 0.7), (10, 1)]) contrabass
+  [ sw (envelope [(0, 0), (1, 0.5), (7, 0.6), (10, 1)]) organ
+  , sw (envelope [(0, 0), (1, 0.6), (7, 0.7), (10, 1)]) contrabass
   , -- The timpani pull back before their final roll so it can surge.
-    swell (envelope [(0, 0.8), (39 / 4, 0.85), (10, 0.35), (23 / 2, 1)]) timpani
-  , swell brassSwell trumpet
-  , swell brassSwell (nudge (1 / 384) trumpet) -- a second trumpet
-  , swell brassSwell (nudge (1 / 512) (section horns))
-  , swell brassSwell (section trombones)
-  , swell brassSwell (nudge (1 / 256) (section tuba))
-  , swell stringSwell (nudge (1 / 384) (section violins))
-  , swell stringSwell (nudge (1 / 512) (section cellos))
-  , swell (envelope [(10, 0.3), (12, 1)]) tremoloStrings
-  , swell (envelope [(10, 0.2), (12, 0.9)]) (nudge (1 / 256) choir)
+    sw (envelope [(0, 0.8), (39 / 4, 0.85), (10, 0.35), (23 / 2, 1)]) timpani
+  , sw brassSwell trumpet
+  , sw brassSwell (nudge (1 / 384) trumpet) -- a second trumpet
+  , sw brassSwell (nudge (1 / 512) (section horns))
+  , sw brassSwell (section trombones)
+  , sw brassSwell (nudge (1 / 256) (section tuba))
+  , sw stringSwell (nudge (1 / 384) (section violins))
+  , sw stringSwell (nudge (1 / 512) (section cellos))
+  , sw (envelope [(10, 0.3), (12, 1)]) tremoloStrings
+  , sw (envelope [(10, 0.2), (12, 0.9)]) (nudge (1 / 256) choir)
   ]
+  where
+    -- Twelve parts at full swell add up to about 40 notes in the last
+    -- chord, so the whole orchestra plays at half expression (about
+    -- -12 dB) to leave the synth headroom.
+    sw e = swell (scaleEnvelope 0.5 e)
 
 piece :: Piece
 piece =

@@ -11,6 +11,7 @@ module Music.Dynamics
   , steady
   , sampleEnvelope
   , envelopeEnd
+  , scaleEnvelope
   , Swelled (..)
   , swell
   ) where
@@ -51,6 +52,12 @@ sampleEnvelope (Envelope pts) t = go pts
 -- | When the last keyframe is; after that the loudness no longer changes.
 envelopeEnd :: Envelope -> Time
 envelopeEnd (Envelope pts) = foldr (max . fst) 0 pts
+
+-- | Scale every point of an envelope. MIDI expression is heard in
+-- decibels, so @scaleEnvelope 0.5@ lowers a whole part by about 12 dB and
+-- keeps its crescendos the same shape.
+scaleEnvelope :: Double -> Envelope -> Envelope
+scaleEnvelope k (Envelope pts) = envelope [(t, v * k) | (t, v) <- pts]
 
 -- | Music with a loudness curve over all of its voices.
 data Swelled a = Swelled Envelope a

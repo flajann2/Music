@@ -12,6 +12,7 @@ module Music
   , module Music.Rhythm
   , module Music.Horizontal
   , module Music.Play
+  , module Music.MIDI.File
 
     -- * Arrow notation
   , returnA
@@ -34,6 +35,7 @@ import Music.FRP
 import Music.Harmony
 import Music.Horizontal
 import Music.Pitch
+import Music.MIDI.File
 import Music.Play
 import Music.Rhythm
 import Music.Span
