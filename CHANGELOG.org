@@ -12,4 +12,6 @@
   per-piece velocity.
 - =Music.Dynamics=: loudness envelopes sent as MIDI expression; rumble
   layer and swells in =stargate=, crescendo in =zarathustra=.
+- Per-piece reverb (CC 91) and =--reverb=; =zarathustra= orchestrated
+  for twelve parts.
 - Real-time MIDI over the ALSA sequencer; =Music= CLI with three pieces.

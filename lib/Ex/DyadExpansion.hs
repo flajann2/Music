@@ -46,5 +46,6 @@ piece =
     , pieceTempo = 96
     , piecePrograms = [0]
     , pieceVelocity = 90
+    , pieceReverb = 40
     , pieceMusic = song
     }

@@ -86,7 +86,9 @@ To add it to the command line, give it a =Piece= and list it in
 - =Ex.Tintinnabuli= — Pärt-style melody with a triad shadow over a drone.
 - =Ex.Chorale= — I IV V I vi ii V I with automatic voice leading.
 - =Ex.Zarathustra= — “Sunrise”, after Strauss's /Also sprach Zarathustra/
-  (1896, public domain), for organ, timpani, trumpet and brass.
+  (1896, public domain), orchestrated for twelve parts: organ, contrabass,
+  timpani, two trumpets, horns, trombones, tuba, violins, cellos,
+  tremolo strings and choir.
 - =Ex.StarGate= — an original twelve-voice sound mass in the style of the
   /2001/ Star Gate sequence: a drifting chromatic band, voices on
   out-of-phase cycles, over a rumble of sub-bass clusters, irregular
@@ -109,6 +111,15 @@ The curve is sent as controller 11 (expression) on each of that music's
 channels, about 16 times per second. FluidSynth follows it directly; in
 VCV Rack, a MIDI-CC module listening to CC 11 on a voice's channel gives
 a voltage to drive a VCA or filter.
+
+* A bigger sound in FluidSynth
+
+Each piece sets a reverb send (=--reverb= overrides it). Give FluidSynth a
+large room so the send has somewhere to go:
+
+#+begin_src fish
+fluidsynth -a pipewire -m alsa_seq -g 0.6 -o synth.reverb.room-size=0.9 -o synth.reverb.width=100 -o synth.reverb.level=0.9 -is /usr/share/soundfonts/FluidR3_GM.sf2
+#+end_src
 
 * Testing
 

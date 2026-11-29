@@ -51,5 +51,6 @@ piece =
     , pieceTempo = 72
     , piecePrograms = [48, 0, 0] -- strings drone, piano voices
     , pieceVelocity = 90
+    , pieceReverb = 80
     , pieceMusic = song
     }

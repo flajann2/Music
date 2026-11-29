@@ -192,5 +192,6 @@ piece =
           <> [94, 94, 89, 89] -- halo and warm pads on top
           <> [19, 47, 122] -- rumble: church organ, timpani, seashore
     , pieceVelocity = 80
+    , pieceReverb = 100
     , pieceMusic = song
     }

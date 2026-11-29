@@ -125,6 +125,8 @@ data Piece = forall a. Playable a => Piece
   -- last one given.
   , pieceVelocity :: Int
   -- ^ How hard every note is played, 1–127.
+  , pieceReverb :: Int
+  -- ^ Reverb send (MIDI controller 91), 0–127.
   , pieceMusic :: a
   }
 
@@ -138,6 +140,8 @@ data PlayConfig = PlayConfig
   -- ^ Where to send MIDI: @"client:port"@ or part of a port's name
   -- (case-insensitive). 'Nothing' picks a synth automatically.
   , cfgVelocity :: Int
+  , cfgReverb :: Int
+  -- ^ Reverb send (MIDI controller 91) on every channel, 0–127.
   , cfgPrograms :: [Int]
   -- ^ General MIDI program per voice.
   , cfgUntil :: Maybe Time
@@ -152,6 +156,7 @@ defaultConfig =
     { cfgTempo = 120
     , cfgPort = Nothing
     , cfgVelocity = 90
+    , cfgReverb = 40
     , cfgPrograms = []
     , cfgUntil = Nothing
     }
@@ -221,6 +226,7 @@ playWith cfg music = withOutput "haskell-music" $ \out -> do
   forM_ (zip used programs) $ \(ch, prog) -> do
     sendShort out (0xC0 + ch) prog 0
     sendShort out (0xB0 + ch) 11 127 -- expression full until a swell says otherwise
+    sendShort out (0xB0 + ch) 91 (max 0 (min 127 (cfgReverb cfg)))
 
   -- (channel, pitch) -> how many overlapping notes are holding it down.
   active <- newIORef (Map.empty :: Map.Map (Int, Int) Int)

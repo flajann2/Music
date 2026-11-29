@@ -34,6 +34,7 @@ usage =
     , "  --port P       \"client:port\" or part of a port name (e.g. fluid)"
     , "  --until T      stop at T whole notes (e.g. 8 or 33/4)"
     , "  --velocity V   MIDI velocity, 1-127"
+    , "  --reverb R     reverb amount, 0-127"
     ]
 
 main :: IO ()
@@ -52,8 +53,8 @@ main = do
 withPiece :: String -> [String] -> (forall a. Playable a => PlayConfig -> a -> IO ()) -> IO ()
 withPiece name opts run =
   case filter ((== name) . pieceName) pieces of
-    Piece {pieceTempo = tempo, piecePrograms = progs, pieceVelocity = vel, pieceMusic = music} : _ -> do
-      let base = defaultConfig {cfgTempo = tempo, cfgPrograms = progs, cfgVelocity = vel}
+    Piece {pieceTempo = tempo, piecePrograms = progs, pieceVelocity = vel, pieceReverb = verb, pieceMusic = music} : _ -> do
+      let base = defaultConfig {cfgTempo = tempo, cfgPrograms = progs, cfgVelocity = vel, cfgReverb = verb}
       case parseOpts opts base of
         Right cfg -> run cfg music
         Left err -> die' (err <> "\n" <> usage)
@@ -71,6 +72,9 @@ parseOpts ("--until" : v : more) cfg = do
 parseOpts ("--velocity" : v : more) cfg = do
   vel <- readArg "--velocity" v
   parseOpts more cfg {cfgVelocity = max 1 (min 127 vel)}
+parseOpts ("--reverb" : v : more) cfg = do
+  r <- readArg "--reverb" v
+  parseOpts more cfg {cfgReverb = max 0 (min 127 r)}
 parseOpts (o : _) _ = Left ("Unknown option " <> o)
 
 readArg :: Read a => String -> String -> Either String a

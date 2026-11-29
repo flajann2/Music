@@ -98,13 +98,19 @@ main = do
     concatMap soundPitches (head' choraleVoices)
 
   let zVoices = toVoices Ex.Zarathustra.song
-  check "zarathustra: four voices, all swelling" (4, 4) (length zVoices, length [() | Just _ <- toExpressions Ex.Zarathustra.song])
+  check "zarathustra: twelve parts, all swelling" (12, 12) (length zVoices, length [() | Just _ <- toExpressions Ex.Zarathustra.song])
   check "zarathustra: trumpet calls C G C three times" [60, 67, 72, 60, 67, 72, 60, 67, 72] $
-    [p | s <- concat (take 1 (drop 2 zVoices)), p <- soundPitches s, p `elem` [60, 67, 72], soundDuration s == 1 / 2]
-  check "zarathustra: everything ends together at 12" [12, 12, 12, 12] $
-    fmap (\v -> maximum (fmap (\s -> soundOnset s + soundDuration s) v)) zVoices
-  check "zarathustra: major then minor, minor then major" [64, 63, 63, 64] $
-    [p | s <- concat (take 1 (drop 3 zVoices)), soundOnset s < 7, p <- soundPitches s, p `elem` [63, 64]]
+    [p | s <- concat (take 1 (drop 3 zVoices)), p <- soundPitches s, p `elem` [60, 67, 72], soundDuration s == 1 / 2]
+  check "zarathustra: everything ends together at 12 (within a nudge)" True $
+    all (\v -> let e = maximum (fmap (\s -> soundOnset s + soundDuration s) v) in e >= 12 && e <= 12 + 1 / 256) zVoices
+  check "zarathustra: horns go major then minor, minor then major" [64, 63, 63, 64] $
+    [p | s <- concat (take 1 (drop 5 zVoices)), soundOnset s < 7, p <- soundPitches s, p `elem` [63, 64]]
+  check "zarathustra: sections play the same chords at the same moments" True $
+    let onsets k = [soundOnset s | s <- concat (take 1 (drop k zVoices))]
+     in fmap (subtract (1 / 512)) (onsets 5) == onsets 6
+  check "zarathustra: asks for a big hall" 110 (case [p | p@Piece {pieceName = "zarathustra"} <- [Ex.Zarathustra.piece]] of
+    Piece {pieceReverb = r} : _ -> r
+    [] -> 0)
 
   let sgVoices = toVoices Ex.StarGate.song
   check "stargate: twelve band voices plus three rumble voices" 15 (length sgVoices)
