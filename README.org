@@ -11,11 +11,19 @@ independent, lightweight implementation that depends only on =base= and
 
 * Quick start
 
-Install a synth and a General MIDI soundfont, and start it:
+Install FluidSynth and the SGM soundfont (a rich General MIDI bank from
+the AUR, much fuller than FluidR3 in brass and strings):
 
 #+begin_src fish
-aura -S fluidsynth soundfont-fluid
-fluidsynth -a pipewire -m alsa_seq -is /usr/share/soundfonts/FluidR3_GM.sf2
+aura -S fluidsynth
+aura -A soundfont-sgm
+#+end_src
+
+Start the synth with a large hall reverb. It takes a few seconds to load
+the roughly 240 MB soundfont before its MIDI port appears:
+
+#+begin_src fish
+fluidsynth -a pipewire -m alsa_seq -g 0.6 -o synth.reverb.room-size=0.9 -o synth.reverb.width=100 -o synth.reverb.level=0.9 -is /usr/share/soundfonts/SGM-V2.01.sf2
 #+end_src
 
 Then, in another terminal:
@@ -112,13 +120,32 @@ channels, about 16 times per second. FluidSynth follows it directly; in
 VCV Rack, a MIDI-CC module listening to CC 11 on a voice's channel gives
 a voltage to drive a VCA or filter.
 
-* A bigger sound in FluidSynth
+* Getting the best sound from FluidSynth
 
-Each piece sets a reverb send (=--reverb= overrides it). Give FluidSynth a
-large room so the send has somewhere to go:
+- *Soundfont.* Any General MIDI soundfont works, because the pieces choose
+  instruments by General MIDI program number. SGM-V2.01 is the
+  recommended one. =soundfont-generaluser= is a lighter alternative, and
+  the stock =soundfont-fluid= (=/usr/share/soundfonts/FluidR3_GM.sf2=)
+  works but sounds thin. Soundfonts that are not General MIDI, such as the
+  Sonatina Symphonic Orchestra, number their instruments differently and
+  will play the wrong ones.
+- *Reverb.* Each piece sets a reverb send (=--reverb= overrides it). The
+  =-o synth.reverb.*= options above give it a large room to fill.
+- *Gain.* =-g 0.6= leaves headroom for the swells; raise it if playback
+  is quiet.
+
+To run FluidSynth in the background instead, use its systemd user
+service. Put the settings in =~/.config/fluidsynth=:
+
+#+begin_src conf
+SOUND_FONT=/usr/share/soundfonts/SGM-V2.01.sf2
+OTHER_OPTS="-a pipewire -m alsa_seq -g 0.6 -o synth.reverb.room-size=0.9 -o synth.reverb.width=100 -o synth.reverb.level=0.9"
+#+end_src
+
+and start it now and at every login:
 
 #+begin_src fish
-fluidsynth -a pipewire -m alsa_seq -g 0.6 -o synth.reverb.room-size=0.9 -o synth.reverb.width=100 -o synth.reverb.level=0.9 -is /usr/share/soundfonts/FluidR3_GM.sf2
+systemctl --user enable --now fluidsynth.service
 #+end_src
 
 * Testing
