@@ -52,5 +52,6 @@ piece =
     , pieceDescription = "I IV V I vi ii V I with automatic voice leading and rhythm shapes"
     , pieceTempo = 80
     , piecePrograms = [0]
+    , pieceVelocity = 90
     , pieceMusic = song
     }

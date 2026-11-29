@@ -4,6 +4,7 @@
 -- > import Music
 module Music
   ( module Music.FRP
+  , module Music.Dynamics
   , module Music.Span
   , module Music.Pitch
   , module Music.Vertical
@@ -28,6 +29,7 @@ module Music
 
 import Control.Arrow (arr, first, returnA, second, (&&&), (***), (<<<), (>>>))
 import Data.Semigroup (stimes)
+import Music.Dynamics
 import Music.FRP
 import Music.Harmony
 import Music.Horizontal

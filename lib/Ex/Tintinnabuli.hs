@@ -50,5 +50,6 @@ piece =
     , pieceDescription = "Tintinnabuli in A minor: melody, triad shadow, drone"
     , pieceTempo = 72
     , piecePrograms = [48, 0, 0] -- strings drone, piano voices
+    , pieceVelocity = 90
     , pieceMusic = song
     }

@@ -45,5 +45,6 @@ piece =
     , pieceDescription = "Dyad expansion: two voices swapping and drifting apart"
     , pieceTempo = 96
     , piecePrograms = [0]
+    , pieceVelocity = 90
     , pieceMusic = song
     }

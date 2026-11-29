@@ -2,7 +2,9 @@ module Main (main) where
 
 import qualified Ex.Chorale
 import qualified Ex.DyadExpansion
+import qualified Ex.StarGate
 import qualified Ex.Tintinnabuli
+import qualified Ex.Zarathustra
 import Music
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -14,6 +16,8 @@ pieces =
   [ Ex.DyadExpansion.piece
   , Ex.Tintinnabuli.piece
   , Ex.Chorale.piece
+  , Ex.Zarathustra.piece
+  , Ex.StarGate.piece
   ]
 
 usage :: String
@@ -48,8 +52,8 @@ main = do
 withPiece :: String -> [String] -> (forall a. Playable a => PlayConfig -> a -> IO ()) -> IO ()
 withPiece name opts run =
   case filter ((== name) . pieceName) pieces of
-    Piece {pieceTempo = tempo, piecePrograms = progs, pieceMusic = music} : _ -> do
-      let base = defaultConfig {cfgTempo = tempo, cfgPrograms = progs}
+    Piece {pieceTempo = tempo, piecePrograms = progs, pieceVelocity = vel, pieceMusic = music} : _ -> do
+      let base = defaultConfig {cfgTempo = tempo, cfgPrograms = progs, cfgVelocity = vel}
       case parseOpts opts base of
         Right cfg -> run cfg music
         Left err -> die' (err <> "\n" <> usage)

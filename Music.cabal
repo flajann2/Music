@@ -31,8 +31,11 @@ library
   exposed-modules:
     Ex.Chorale
     Ex.DyadExpansion
+    Ex.StarGate
     Ex.Tintinnabuli
+    Ex.Zarathustra
     Music
+    Music.Dynamics
     Music.FRP
     Music.FRP.Event
     Music.FRP.SF

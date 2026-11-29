@@ -8,4 +8,8 @@
 - =Vertical= voices, =VoiceLeading= (=voiceLead=, =chordStep=, =scaleStep=,
   =expand=, =contract=).
 - =Horizontal= sequencing and =Meter= rhythm shapes with =mopping=.
+- =pitch "Eb5"= parser; =zarathustra= and =stargate= pieces;
+  per-piece velocity.
+- =Music.Dynamics=: loudness envelopes sent as MIDI expression; rumble
+  layer and swells in =stargate=, crescendo in =zarathustra=.
 - Real-time MIDI over the ALSA sequencer; =Music= CLI with three pieces.

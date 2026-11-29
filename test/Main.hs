@@ -8,6 +8,8 @@ import Data.IORef
 import qualified Ex.Chorale
 import qualified Ex.DyadExpansion
 import Ex.Tintinnabuli (superior)
+import qualified Ex.StarGate
+import qualified Ex.Zarathustra
 import Music
 import System.Exit (exitFailure)
 
@@ -37,6 +39,7 @@ main = do
   check "degreeBelow across octaves" (Note (-1) 0) (degreeBelow triad (-1))
   check "clampOctave moves as little as possible" [7, 6, 7, 2] $
     fmap (noteDegree . clampOctave (0, 7)) [7, -1, 14, 9 :: Note 7]
+  check "pitch parses names" [0, 15, -36, 13, 10] (fmap noteDegree [pitch "C4", pitch "Eb5", pitch "C1", pitch "C#5", pitch "Bb4"])
   check "noteName" ["C4", "C#4", "B3", "A0"] (fmap noteName [0, 1, -1, fromMidi 21])
   check "tintinnabuli superior voice" [2, 2, 4, 4, 7, 7] $
     fmap (noteDegree . superior) [0, 1, 2, 3, 4, 5 :: Note 7]
@@ -93,6 +96,34 @@ main = do
   check "chorale: four voices" 4 (length choraleVoices)
   check "chorale: bass plays the roots (C3 F3 G2 C3 A2 D3 G2 C3)" [48, 53, 43, 48, 45, 50, 43, 48] $
     concatMap soundPitches (head' choraleVoices)
+
+  let zVoices = toVoices Ex.Zarathustra.song
+  check "zarathustra: four voices, all swelling" (4, 4) (length zVoices, length [() | Just _ <- toExpressions Ex.Zarathustra.song])
+  check "zarathustra: trumpet calls C G C three times" [60, 67, 72, 60, 67, 72, 60, 67, 72] $
+    [p | s <- concat (take 1 (drop 2 zVoices)), p <- soundPitches s, p `elem` [60, 67, 72], soundDuration s == 1 / 2]
+  check "zarathustra: everything ends together at 12" [12, 12, 12, 12] $
+    fmap (\v -> maximum (fmap (\s -> soundOnset s + soundDuration s) v)) zVoices
+  check "zarathustra: major then minor, minor then major" [64, 63, 63, 64] $
+    [p | s <- concat (take 1 (drop 3 zVoices)), soundOnset s < 7, p <- soundPitches s, p `elem` [63, 64]]
+
+  let sgVoices = toVoices Ex.StarGate.song
+  check "stargate: twelve band voices plus three rumble voices" 15 (length sgVoices)
+  check "stargate: every voice has a swell" 15 (length [() | Just _ <- toExpressions Ex.StarGate.song])
+  let ccs = [(t, ch, v) | (t, ch, Control 11 v) <- schedule defaultConfig Ex.StarGate.song]
+  check "stargate: expression starts silent on the organ (ch13) and peaks at 127" (Just 0, 127) $
+    (lookup 13 [(ch, v) | (_, ch, v) <- ccs], maximum [v | (_, 13, v) <- ccs])
+  check "stargate: expression values stay in MIDI range" True (all (\(_, _, v) -> v >= 0 && v <= 127) ccs)
+  check "stargate: rumble sits below C2" True $
+    all (< 37) (concatMap soundPitches (concat (drop 12 sgVoices)))
+  check "envelope eases between keyframes" (0, 0.5, 1, 1) $
+    let e = envelope [(0, 0), (2, 1)] in (sampleEnvelope e 0, sampleEnvelope e 1, sampleEnvelope e 2, sampleEnvelope e 9)
+  check "stargate: starts as one pitch" [60] (concatMap soundPitches (take 1 (concat (take 1 sgVoices))))
+  check "stargate: voices never overlap themselves" True $
+    and [soundOnset a + soundDuration a <= soundOnset b | v <- sgVoices, (a, b) <- zip v (drop 1 v)]
+  check "stargate: everything ends by bar 44" True $
+    all (\s -> soundOnset s + soundDuration s <= 44) (concat sgVoices)
+  check "stargate: the corridor is a tight cluster" True $
+    let (_, w) = Ex.StarGate.band 24 in w <= 4
 
   n <- readIORef failures
   unless (n == 0) $ do

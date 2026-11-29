@@ -24,6 +24,7 @@ Then, in another terminal:
 cabal run Music -- list
 cabal run Music -- play chorale
 cabal run Music -- play dyads --bpm 110
+cabal run Music -- play zarathustra
 cabal run Music -- print tintinnabuli --until 4
 cabal run Music -- ports
 #+end_src
@@ -41,6 +42,7 @@ cabal run Music -- ports
 | =Music.Harmony=    | =VoiceLeading v n=: =voiceLead=, =chordStep= (t), =scaleStep= (T), =expand= |
 | =Music.Horizontal= | =Horizontal a=: =hit=, =rest=, =notes=, built with =<>= and =stimes=      |
 | =Music.Rhythm=     | =Meter= trees: =tortoise=, =lfan=, =rfan=, time signatures, =mopping=     |
+| =Music.Dynamics=   | =Envelope= loudness curves; =swell= sends them as MIDI expression (CC 11) |
 | =Music.Play=       | real-time playback, =Playable=, =printNotes=                              |
 
 =import Music= brings in all of it.
@@ -83,6 +85,12 @@ To add it to the command line, give it a =Piece= and list it in
 - =Ex.DyadExpansion= — two voices alternating smooth moves and expansions.
 - =Ex.Tintinnabuli= — Pärt-style melody with a triad shadow over a drone.
 - =Ex.Chorale= — I IV V I vi ii V I with automatic voice leading.
+- =Ex.Zarathustra= — “Sunrise”, after Strauss's /Also sprach Zarathustra/
+  (1896, public domain), for organ, timpani, trumpet and brass.
+- =Ex.StarGate= — an original twelve-voice sound mass in the style of the
+  /2001/ Star Gate sequence: a drifting chromatic band, voices on
+  out-of-phase cycles, over a rumble of sub-bass clusters, irregular
+  timpani rolls and a pitched-down sea wash, all swelling.
 
 * Notes
 
@@ -93,6 +101,14 @@ To add it to the command line, give it a =Piece= and list it in
 - There is no =ArrowChoice= instance, so use =arr= with =if= or =case=
   rather than =if= commands inside =proc=.
 - MIDI output needs Linux with the =snd-seq= module and =alsa-lib=.
+
+* Dynamics and VCV Rack
+
+=swell (envelope [(0, 0), (4, 1)]) music= fades =music= in over a bar.
+The curve is sent as controller 11 (expression) on each of that music's
+channels, about 16 times per second. FluidSynth follows it directly; in
+VCV Rack, a MIDI-CC module listening to CC 11 on a voice's channel gives
+a voltage to drive a VCA or filter.
 
 * Testing
 

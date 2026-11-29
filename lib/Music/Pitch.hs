@@ -77,6 +77,7 @@ module Music.Pitch
     -- * MIDI
   , midiNote
   , fromMidi
+  , pitch
   , noteName
 
     -- * Re-exports
@@ -319,6 +320,19 @@ midiNote (Note d a) = 60 + d + a
 
 fromMidi :: Int -> Note 12
 fromMidi m = Note (m - 60) 0
+
+-- | Parse a scientific pitch name: letter, any number of @#@ or @b@, then
+-- the octave. @pitch "C4" == 0@ (middle C), @pitch "Eb5" == 15@.
+pitch :: String -> Note 12
+pitch str = case str of
+  l : rest
+    | Just base <- lookup l letters
+    , (accs, oct) <- span (`elem` "#b") rest
+    , [(o, "")] <- reads oct ->
+        Note (base + 12 * (o - 4) + length (filter (== '#') accs) - length (filter (== 'b') accs)) 0
+  _ -> error ("Music.Pitch.pitch: cannot parse " <> show str)
+  where
+    letters = zip "CDEFGAB" [0, 2, 4, 5, 7, 9, 11]
 
 -- | Scientific pitch name, e.g. @noteName 1 == "C#4"@.
 noteName :: Note 12 -> String

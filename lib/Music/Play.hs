@@ -9,6 +9,8 @@ module Music.Play
   , PlayConfig (..)
   , defaultConfig
   , printNotes
+  , schedule
+  , Action (..)
 
     -- * What can be played
   , Playable (..)
@@ -31,6 +33,7 @@ import qualified Data.Map.Strict as Map
 import Data.Ratio (denominator, numerator)
 import qualified Data.Set as Set
 import GHC.Clock (getMonotonicTime)
+import Music.Dynamics
 import Music.FRP
 import Music.Horizontal
 import Music.Internal.Nat
@@ -84,6 +87,10 @@ data Sounding = Sounding
 class Playable a where
   toVoices :: a -> [[Sounding]]
 
+  -- | A loudness curve for each voice, if it has one ('swell').
+  toExpressions :: a -> [Maybe Envelope]
+  toExpressions = fmap (const Nothing) . toVoices
+
 instance ToPitches a => Playable (SF () (Event (Span a))) where
   toVoices sf = [[Sounding t d (toPitches a) | (t, Span d a) <- events sf]]
 
@@ -96,9 +103,16 @@ instance ToPitches a => Playable (Horizontal a) where
 
 instance Playable a => Playable (Vertical v a) where
   toVoices = concatMap toVoices
+  toExpressions = concatMap toExpressions
 
 instance Playable a => Playable [a] where
   toVoices = concatMap toVoices
+  toExpressions = concatMap toExpressions
+
+-- | Every voice inside follows the envelope.
+instance Playable a => Playable (Swelled a) where
+  toVoices (Swelled _ a) = toVoices a
+  toExpressions (Swelled e a) = fmap (const (Just e)) (toVoices a)
 
 -- | A named piece, ready for the command line.
 data Piece = forall a. Playable a => Piece
@@ -109,6 +123,8 @@ data Piece = forall a. Playable a => Piece
   , piecePrograms :: [Int]
   -- ^ General MIDI program per voice (0 = piano); missing voices use the
   -- last one given.
+  , pieceVelocity :: Int
+  -- ^ How hard every note is played, 1–127.
   , pieceMusic :: a
   }
 
@@ -150,10 +166,24 @@ play = playWith defaultConfig
 channels :: [Int]
 channels = cycle ([0 .. 8] <> [10 .. 15])
 
--- | Every note-on, merged across voices in time order.
-schedule :: Playable a => PlayConfig -> a -> [(Time, Int, Sounding)]
+-- | Something to do at a moment on a channel.
+data Action
+  = Start Sounding
+  | Control Int Int -- ^ controller number, value
+
+-- | How often loudness curves are sampled, in whole notes.
+expressionStep :: Time
+expressionStep = 1 / 64
+
+-- | Every note-on and controller change, merged across voices in time
+-- order. Controller changes come first at equal times, so a note starts
+-- at the right loudness.
+schedule :: Playable a => PlayConfig -> a -> [(Time, Int, Action)]
 schedule cfg music =
-  limit $ mergeAll [[(soundOnset s, ch, s) | s <- v] | (ch, v) <- zip channels (toVoices music)]
+  limit . mergeAll $
+    [ merge (controls ch e) [(soundOnset s, ch, Start s) | s <- v]
+    | (ch, v, e) <- zip3 channels (toVoices music) (toExpressions music <> repeat Nothing)
+    ]
   where
     limit = maybe id (\t -> takeWhile (\(t', _, _) -> t' < t)) (cfgUntil cfg)
     mergeAll = foldr merge []
@@ -162,6 +192,19 @@ schedule cfg music =
     merge xa@(x@(tx, _, _) : xs) ya@(y@(ty, _, _) : ys)
       | tx <= ty = x : merge xs ya
       | otherwise = y : merge xa ys
+
+    -- Expression (CC 11) samples, sent only when the value changes.
+    controls _ Nothing = []
+    controls ch (Just e) =
+      dedupe Nothing
+        [ (t, ch, Control 11 (round (127 * sampleEnvelope e t)))
+        | t <- takeWhile (<= envelopeEnd e) (iterate (+ expressionStep) 0)
+        ]
+    dedupe _ [] = []
+    dedupe prev (x@(_, _, Control _ v) : xs)
+      | Just v == prev = dedupe prev xs
+      | otherwise = x : dedupe (Just v) xs
+    dedupe prev (x : xs) = x : dedupe prev xs
 
 -- | Play in real time. Ctrl-C stops cleanly (all notes off).
 playWith :: Playable a => PlayConfig -> a -> IO ()
@@ -175,7 +218,9 @@ playWith cfg music = withOutput "haskell-music" $ \out -> do
   let nVoices = length (toVoices music)
       used = take nVoices channels
       programs = take nVoices (extend (cfgPrograms cfg))
-  forM_ (zip used programs) $ \(ch, prog) -> sendShort out (0xC0 + ch) prog 0
+  forM_ (zip used programs) $ \(ch, prog) -> do
+    sendShort out (0xC0 + ch) prog 0
+    sendShort out (0xB0 + ch) 11 127 -- expression full until a swell says otherwise
 
   -- (channel, pitch) -> how many overlapping notes are holding it down.
   active <- newIORef (Map.empty :: Map.Map (Int, Int) Int)
@@ -202,7 +247,7 @@ playWith cfg music = withOutput "haskell-music" $ \out -> do
 
       -- Pending note-offs, keyed by (time, sequence number) so equal
       -- times stay distinct.
-      loop :: Int -> Set.Set (Time, Int, Int, Int) -> [(Time, Int, Sounding)] -> IO ()
+      loop :: Int -> Set.Set (Time, Int, Int, Int) -> [(Time, Int, Action)] -> IO ()
       loop n offs ons = case Set.minView offs of
         -- Note-offs go first when due, so a repeated pitch is re-struck.
         Just ((toff, _, ch, p), offs')
@@ -212,7 +257,11 @@ playWith cfg music = withOutput "haskell-music" $ \out -> do
               loop n offs' ons
         _ -> case ons of
           [] -> pure ()
-          (ton, ch, s) : later -> do
+          (tc, ch, Control cc v) : later -> do
+            waitFor tc
+            sendShort out (0xB0 + ch) cc v
+            loop n offs later
+          (ton, ch, Start s) : later -> do
             waitFor ton
             let ps = filter (\p -> p >= 0 && p <= 127) (soundPitches s)
             mapM_ (noteOn ch) ps
@@ -227,6 +276,7 @@ playWith cfg music = withOutput "haskell-music" $ \out -> do
         forM_ used $ \ch -> do
           sendShort out (0xB0 + ch) 123 0 -- all notes off
           sendShort out (0xB0 + ch) 64 0 -- sustain pedal up
+          sendShort out (0xB0 + ch) 11 127 -- expression back to full
 
   loop 0 Set.empty (schedule cfg music) `finally` allOff
   where
@@ -285,7 +335,7 @@ showPorts = withOutput "haskell-music-ports" $ \out -> do
 -- 'cfgUntil', or after 400 notes for pieces that never end.
 printNotes :: Playable a => PlayConfig -> a -> IO ()
 printNotes cfg music = do
-  let ns = schedule cfg music
+  let ns = [(t, ch, s) | (t, ch, Start s) <- schedule cfg music]
       shown = maybe (take 400) (const id) (cfgUntil cfg) ns
   forM_ shown $ \(t, ch, s) ->
     printf "%9s  ch%-2d  %-8s  %s\n"
