@@ -1,4 +1,115 @@
+{-# LANGUAGE Arrows    #-}
+{-# LANGUAGE DataKinds #-}
+
 module Main (main) where
 
+import Control.Monad (unless)
+import Data.IORef
+import qualified Ex.Chorale
+import qualified Ex.DyadExpansion
+import Ex.Tintinnabuli (superior)
+import Music
+import System.Exit (exitFailure)
+
 main :: IO ()
-main = putStrLn "Test suite not yet implemented."
+main = do
+  failures <- newIORef (0 :: Int)
+  let check :: (Eq a, Show a) => String -> a -> a -> IO ()
+      check name expected actual
+        | expected == actual = putStrLn ("ok    " <> name)
+        | otherwise = do
+            modifyIORef' failures (+ 1)
+            putStrLn ("FAIL  " <> name)
+            putStrLn ("      expected: " <> show expected)
+            putStrLn ("      actual:   " <> show actual)
+
+  -- Pitch --------------------------------------------------------------
+  check "diatonic degrees" [0, 2, 4, 5, 7, 9, 11, 12, -1] $
+    fmap (noteDegree . applyScale diatonic) [0, 1, 2, 3, 4, 5, 6, 7, -1 :: Note 7]
+  check "sharp realises chromatically" (Note 6 0) (applyScale diatonic (sharp 3))
+  check "triad within diatonic" majorTriad (triad `within` diatonic)
+  check "dorian" [0, 2, 3, 5, 7, 9, 10] (scaleMembers dorian)
+  check "first inversion" [2, 4, 7] (scaleMembers (rotateScale 1 triad))
+  check "rotation goes down too" [-3, 0, 2] (scaleMembers (rotateScale (-1) triad))
+  check "transpose to G major" 7 (noteDegree (applyScale (transposeScale 7 diatonic) 0))
+  check "degreeBelow / Above / Nearest of F in C triad" (Note 1 0, Note 2 0, Note 1 0) $
+    (degreeBelow triad 3, degreeAbove triad 3, degreeNearest triad 3)
+  check "degreeBelow across octaves" (Note (-1) 0) (degreeBelow triad (-1))
+  check "clampOctave moves as little as possible" [7, 6, 7, 2] $
+    fmap (noteDegree . clampOctave (0, 7)) [7, -1, 14, 9 :: Note 7]
+  check "noteName" ["C4", "C#4", "B3", "A0"] (fmap noteName [0, 1, -1, fromMidi 21])
+  check "tintinnabuli superior voice" [2, 2, 4, 4, 7, 7] $
+    fmap (noteDegree . superior) [0, 1, 2, 3, 4, 5 :: Note 7]
+
+  -- Voice leading ------------------------------------------------------
+  let cMajor = chord triad :: Vertical 3 (Note 7)
+  check "chord triad" (vec3 0 2 4) cMajor
+  check "I to IV moves smoothly (C E G -> C F A)" (vec3 0 3 5) $
+    applyVoiceLeading (voiceLead 0 3) cMajor
+  check "I to V moves smoothly (C E G -> B D G)" (vec3 (-1) 1 4) $
+    applyVoiceLeading (voiceLead 0 4) cMajor
+  -- IV (C F A) to V: D G B is smoother (3 steps) than B D G (4 steps).
+  check "voice leadings compose in time order" (vec3 1 4 6) $
+    applyVoiceLeading (voiceLead 0 3 <> voiceLead 3 4) cMajor
+  check "chordStep 1 inverts" (vec3 2 4 7) (applyVoiceLeading (chordStep 1) cMajor)
+  check "expand swaps outward" (vec2 (-3) 7) $
+    applyVoiceLeading (expand 0 1) (vec2 0 4 :: Vertical 2 (Note 7))
+  check "contract undoes expand" (vec2 0 4) $
+    applyVoiceLeading (expand 0 1 <> contract 0 1) (vec2 0 4 :: Vertical 2 (Note 7))
+
+  -- FRP ---------------------------------------------------------------
+  check "horizontal onsets" [(0, 'a'), (1 / 4, 'b'), (3 / 4, 'c')] $
+    events (getHorizontal (hit (1 / 4) 'a' <> hit (1 / 4) 'b' <> rest (1 / 4) <> hit 1 'c'))
+  check "hold sees the new value at the instant" [(0, 1), (1, 3)] $
+    events $ proc _ -> do
+      e <- discrete [(0, 1), (1, 2 :: Int)] -< ()
+      s <- msumE <<< arr (fmap Sum) -< e
+      returnA -< fmap (\_ -> getSum s) e
+  check "takeE on an infinite stream" [0, 1 / 2, 1] $
+    fmap fst (events (every (1 / 2) () >>> takeE 3))
+  check "cutoff ends a stream" 4 (length (events (every (1 / 4) () >>> cutoff 1)))
+  check "withNext looks ahead" [((), Just (1 / 2)), ((), Nothing)] $
+    fmap snd (events (discrete [(0, ()), (1 / 2, ())] >>> withNext))
+  check "stretch doubles time" [0, 1, 2] $
+    fmap fst (events (stretch 2 (every (1 / 2) () >>> takeE 3)))
+  check "replace stops when the list runs out" [(0, ('x', 1)), (1, ('x', 2))] $
+    events (rhythm [1, 1, 1] 'x' >>> replace [1, 2 :: Int])
+
+  -- Rhythm ------------------------------------------------------------
+  check "tortoise 2 is four quarters" [1 / 4, 1 / 4, 1 / 4, 1 / 4] (pulses (tortoise 2))
+  check "lfan 2" [1 / 2, 1 / 4, 1 / 4] (pulses (lfan 2))
+  check "allShapes 3 count" 2 (length (allShapes 3))
+  check "stresses of 4/4" [0, 2, 1, 2] (fmap fst (pulses (stresses time4'4)))
+  check "mopping fills the gap" [(0, Span (1 / 4) 'a'), (1 / 4, Span (1 / 4) 'a'), (1 / 2, Span (1 / 2) 'b')] $
+    events (discrete [(0, 'a'), (1 / 2, 'b')] >>> mopping 1 (tortoise 1)) & take 3
+
+  -- Pieces ------------------------------------------------------------
+  let dyadVoices = toVoices Ex.DyadExpansion.song
+  check "dyads: two voices" 2 (length dyadVoices)
+  check "dyads: eighths and sixteenths for 8 bars" [64, 128] (fmap length dyadVoices)
+  check "dyads: registers respected" True $
+    and [all (\p -> p >= 43 && p <= 72) (concatMap soundPitches v) | v <- dyadVoices]
+  let choraleVoices = toVoices Ex.Chorale.song
+  check "chorale: four voices" 4 (length choraleVoices)
+  check "chorale: bass plays the roots (C3 F3 G2 C3 A2 D3 G2 C3)" [48, 53, 43, 48, 45, 50, 43, 48] $
+    concatMap soundPitches (head' choraleVoices)
+
+  n <- readIORef failures
+  unless (n == 0) $ do
+    putStrLn (show n <> " test(s) failed")
+    exitFailure
+  putStrLn "all tests passed"
+  where
+    head' (x : _) = x
+    head' [] = []
+
+(&) :: a -> (a -> b) -> b
+x & f = f x
+
+newtype Sum = Sum {getSum :: Int}
+
+instance Semigroup Sum where
+  Sum a <> Sum b = Sum (a + b)
+
+instance Monoid Sum where
+  mempty = Sum 0

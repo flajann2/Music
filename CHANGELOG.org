@@ -1,0 +1,11 @@
+#+TITLE: Revision history for Music
+
+* 0.1.0.0 — 2026-11-29
+
+- FRP core: =Signal=, =SF= arrow with =proc= notation, =Event= and the
+  usual combinators (=hold=, =msumE=, =withNext=, =cutoff=, =stretch=, …).
+- Hierarchical pitch: =Note n=, =Scale c s=, modes, chords, =clampOctave=.
+- =Vertical= voices, =VoiceLeading= (=voiceLead=, =chordStep=, =scaleStep=,
+  =expand=, =contract=).
+- =Horizontal= sequencing and =Meter= rhythm shapes with =mopping=.
+- Real-time MIDI over the ALSA sequencer; =Music= CLI with three pieces.

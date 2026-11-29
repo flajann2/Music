@@ -1,0 +1,38 @@
+-- | Everything needed to write a piece: import this one module.
+--
+-- > {-# LANGUAGE Arrows, DataKinds #-}
+-- > import Music
+module Music
+  ( module Music.FRP
+  , module Music.Span
+  , module Music.Pitch
+  , module Music.Vertical
+  , module Music.Harmony
+  , module Music.Rhythm
+  , module Music.Horizontal
+  , module Music.Play
+
+    -- * Arrow notation
+  , returnA
+  , arr
+  , (>>>)
+  , (<<<)
+  , (***)
+  , (&&&)
+  , first
+  , second
+
+    -- * Repetition
+  , stimes
+  ) where
+
+import Control.Arrow (arr, first, returnA, second, (&&&), (***), (<<<), (>>>))
+import Data.Semigroup (stimes)
+import Music.FRP
+import Music.Harmony
+import Music.Horizontal
+import Music.Pitch
+import Music.Play
+import Music.Rhythm
+import Music.Span
+import Music.Vertical

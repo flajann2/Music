@@ -1,0 +1,101 @@
+#+TITLE: Music — composing in Haskell
+
+Write music as signal functions over exact musical time, with pitch
+expressed through scale hierarchies and harmony moved by voice leadings.
+Pieces play in real time over the ALSA sequencer.
+
+The ideas follow Sandy Maguire's [[https://github.com/isovector/denomusic][denomusic]]
+(Tymoczko's geometry of music + Conal Elliott's FRP); this is an
+independent, lightweight implementation that depends only on =base= and
+=containers=.
+
+* Quick start
+
+Install a synth and a General MIDI soundfont, and start it:
+
+#+begin_src fish
+aura -S fluidsynth soundfont-fluid
+fluidsynth -a pipewire -m alsa_seq -is /usr/share/soundfonts/FluidR3_GM.sf2
+#+end_src
+
+Then, in another terminal:
+
+#+begin_src fish
+cabal run Music -- list
+cabal run Music -- play chorale
+cabal run Music -- play dyads --bpm 110
+cabal run Music -- print tintinnabuli --until 4
+cabal run Music -- ports
+#+end_src
+
+=play= finds FluidSynth or TiMidity on its own; use =--port 128:0= or
+=--port fluid= to choose. Ctrl-C stops cleanly (all notes off).
+
+* The model
+
+| Module             | What it gives you                                                         |
+|--------------------+---------------------------------------------------------------------------|
+| =Music.FRP=        | =SF a b= (an =Arrow=, so =proc= notation), =Event=, =hold=, =msumE=, … |
+| =Music.Pitch=      | =Note n= (a degree of an n-note scale), =Scale c s=, keys, modes, chords  |
+| =Music.Vertical=   | =Vertical n a=: n simultaneous voices; =chord=, =perVoice=, =toV=         |
+| =Music.Harmony=    | =VoiceLeading v n=: =voiceLead=, =chordStep= (t), =scaleStep= (T), =expand= |
+| =Music.Horizontal= | =Horizontal a=: =hit=, =rest=, =notes=, built with =<>= and =stimes=      |
+| =Music.Rhythm=     | =Meter= trees: =tortoise=, =lfan=, =rfan=, time signatures, =mopping=     |
+| =Music.Play=       | real-time playback, =Playable=, =printNotes=                              |
+
+=import Music= brings in all of it.
+
+- *Time* is =Rational=, in whole notes: =1/4= is a quarter, =1= a bar of 4/4.
+- *Pitch* is relative. =Note 7= is a scale degree, =Note 3= a chord tone.
+  =applyScale triad= takes chord tones to scale degrees and
+  =applyScale diatonic= takes degrees to =Note 12=, where =0= is middle C.
+- *Events* say when; =Span= says how long. A melody is an
+  =SF () (Event (Span (Note 12)))=.
+- *Harmony* is a running sum of voice leadings: =msumE= over an event
+  stream of =VoiceLeading=, applied to a starting =chord=.
+- *Rhythm* is a tree of subdivisions laid over time. =mopping w shape=
+  repeats each incoming note on every pulse of =shape=, stretched to fill
+  the gap until the next note (=w= for the last one).
+
+* Writing a piece
+
+#+begin_src haskell
+{-# LANGUAGE Arrows, DataKinds #-}
+module Ex.Mine where
+
+import Music
+
+song :: SF () (Vertical 2 (Event (Span (Note 12))))
+song = proc _ -> do
+  vl   <- msumE <<< getHorizontal (notes 1 [mempty, voiceLead 0 3, voiceLead 3 4, voiceLead 4 0]) -< ()
+  beat <- getHorizontal (notes 1 [(), (), (), ()]) -< ()
+  let dyad = applyVoiceLeading vl (chord triad)
+  perVoice (vec2 (mopping 1 (tortoise 1)) (mopping 1 (lfan 3)))
+    -< fmap (\n -> applyScale diatonic n <$ beat) dyad
+
+main :: IO ()
+main = play song
+#+end_src
+
+To add it to the command line, give it a =Piece= and list it in
+=app/Main.hs=. The three examples in =lib/Ex/= are good starting points:
+
+- =Ex.DyadExpansion= — two voices alternating smooth moves and expansions.
+- =Ex.Tintinnabuli= — Pärt-style melody with a triad shadow over a drone.
+- =Ex.Chorale= — I IV V I vi ii V I with automatic voice leading.
+
+* Notes
+
+- =SF= is acausal: it sees the whole signal, so =withNext= and =mopping=
+  can look ahead, like a composer reading the score.
+- Event streams can be infinite (=every=, =loopH=); end them with =cutoff=
+  or =takeE=, or play with =--until=.
+- There is no =ArrowChoice= instance, so use =arr= with =if= or =case=
+  rather than =if= commands inside =proc=.
+- MIDI output needs Linux with the =snd-seq= module and =alsa-lib=.
+
+* Testing
+
+#+begin_src fish
+cabal test
+#+end_src
