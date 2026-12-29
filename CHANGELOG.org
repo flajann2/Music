@@ -3,7 +3,8 @@
 * Not released yet
 
 - =Music deck=: play from a Stream Deck, as a plugin of PowerDeck. Keys start and
-  stop the pieces, and play notes for as long as they are held.
+  stop the pieces, and play notes for as long as they are held. The synth may
+  restart meanwhile. Each note is printed as it is played.
 - =configFor=, how a piece asks to be played, and =choosePort= in =Music.Play=.
 
 * 0.1.0.0 — 2026-11-29

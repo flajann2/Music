@@ -128,12 +128,13 @@ runDeck cfg pieces = do
   withOutput "haskell-music-deck" $ \out -> do
     port <- either (ioError . userError) pure . choosePort (deckPort cfg) =<< listPorts out
     connectTo out port
+    synth <- newIORef port
     putStrLn (describeKeys cfg pieces)
     putStrLn ("Waiting for PowerDeck at " <> endpoint <> ". Ctrl-C to stop.")
-    withDealer endpoint me (follow cfg pieces out)
+    withDealer endpoint me (follow cfg pieces out synth)
 
-follow :: DeckConfig -> [Piece] -> Output -> Socket 'Dealer -> IO ()
-follow cfg pieces out powerdeck = do
+follow :: DeckConfig -> [Piece] -> Output -> IORef MidiPort -> Socket 'Dealer -> IO ()
+follow cfg pieces out synth powerdeck = do
   held <- newIORef Set.empty
   playing <- newIORef Nothing
   count <- newIORef 0
@@ -176,6 +177,8 @@ follow cfg pieces out powerdeck = do
       -- An instrument counts for the notes that start after it is chosen. So
       -- one channel can serve both us and a piece, if we put its own back.
       noteOn p = do
+        reconnect (deckPort cfg) out synth
+        putStrLn ("  " <> noteName (fromMidi p))
         theirs <- (>>= playingProgram) <$> readIORef playing
         let choose n = sendShort out (0xC0 + noteChannel) n 0
         choose (deckProgram cfg)
@@ -215,6 +218,22 @@ follow cfg pieces out powerdeck = do
     -- Comes back at once when there is something to hear.
     ready <- waitReadable powerdeck 100
     when ready hear) `finally` quiet
+
+-- | A synth that restarts forgets who was connected to it, and may come back
+-- under another number. Pieces connect afresh each time, but the notes share
+-- one connection, so this renews it. Does no harm when it still stands.
+reconnect :: Maybe String -> Output -> IORef MidiPort -> IO ()
+reconnect want out synth = do
+  ports <- listPorts out
+  before <- readIORef synth
+  let still = filter (== before) ports
+  case still of
+    port : _ -> void (try @IOException (connectTo out port)) -- refused if it still stands
+    [] -> case choosePort want ports of
+      Left why -> hPutStrLn stderr why
+      Right port -> try (connectTo out port) >>= \case
+        Left e -> hPutStrLn stderr (displayException (e :: IOException))
+        Right () -> writeIORef synth port
 
 -- | Plays a piece alongside.
 start :: Maybe String -> Int -> (Int -> Wish) -> Piece -> IO Playing
