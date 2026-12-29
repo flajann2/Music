@@ -74,7 +74,7 @@ library deck
     , bytestring  >=0.11    && <0.13
     , containers  >=0.6     && <0.9
     , Music
-    , postillon   ==0.1.*
+    , postillon   >=0.2     && <0.3
     , serialise   >=0.2     && <0.3
     , text        >=2.0     && <2.2
 

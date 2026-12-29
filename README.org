@@ -67,7 +67,7 @@ FluidSynth has to be running first. PowerDeck can come and go: this finds it aga
 It needs a PowerDeck that takes plugins, as the one from the AUR does from 0.1.2.0,
 and the ZeroMQ library (=aura -S zeromq=).
 
-The two talk through [[https://github.com/flajann2/postillon][Postillon]], with PowerDeck as the router and this as a dealer. The
+The two talk through [[https://hackage.haskell.org/package/postillon][Postillon]], with PowerDeck as the router and this as a dealer. The
 code is in =deck/Music/Deck.hs=. Set =POWERDECK_PLUGINS= to where PowerDeck listens
 if that is not the usual place, on another machine for instance.
 
