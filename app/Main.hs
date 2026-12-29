@@ -5,11 +5,15 @@ import qualified Ex.DyadExpansion
 import qualified Ex.StarGate
 import qualified Ex.Tintinnabuli
 import qualified Ex.Zarathustra
+import Control.Concurrent (myThreadId, throwTo)
+import Control.Exception (AsyncException (UserInterrupt))
 import Music
+import Music.Deck
 import Music.Render
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.IO (hPutStrLn, stderr)
+import System.IO (BufferMode (LineBuffering), hPutStrLn, hSetBuffering, stderr, stdout)
+import System.Posix.Signals (Handler (Catch), installHandler, sigTERM)
 import Text.Read (readMaybe)
 
 pieces :: [Piece]
@@ -30,6 +34,7 @@ usage =
     , "  Music play  PIECE [OPTIONS]       play in real time over ALSA MIDI"
     , "  Music print PIECE [OPTIONS]       print the notes instead"
     , "  Music render PIECE [OPTIONS]      write PIECE.mid and a normalised PIECE.wav"
+    , "  Music deck [DECK OPTIONS]         play from a Stream Deck, through PowerDeck"
     , ""
     , "Options:"
     , "  --bpm N        tempo in quarter notes per minute"
@@ -42,6 +47,11 @@ usage =
     , "  --out FILE         WAV file to write (default PIECE.wav)"
     , "  --soundfont FILE   .sf2 to render with (default SGM, else FluidR3)"
     , "  --midi-only        only write the .mid file"
+    , ""
+    , "Deck options:"
+    , "  --page NAME    the page of the deck to use (default Music)"
+    , "  --program N    General MIDI instrument for the notes, 0-127 (default 0, piano)"
+    , "  --port P       as above"
     ]
 
 main :: IO ()
@@ -50,6 +60,7 @@ main = do
   case args of
     ["list"] -> mapM_ describe pieces
     ["ports"] -> showPorts
+    "deck" : opts -> either (\err -> die' (err <> "\n" <> usage)) deck (deckOpts opts defaultDeck)
     "play" : name : opts -> withPiece name opts playWith
     "print" : name : opts -> withPiece name opts printNotes
     "render" : name : opts -> do
@@ -72,12 +83,28 @@ main = do
 withPiece :: String -> [String] -> (forall a. Playable a => PlayConfig -> a -> IO ()) -> IO ()
 withPiece name opts run =
   case filter ((== name) . pieceName) pieces of
-    Piece {pieceTempo = tempo, piecePrograms = progs, pieceVelocity = vel, pieceReverb = verb, pieceMusic = music} : _ -> do
-      let base = defaultConfig {cfgTempo = tempo, cfgPrograms = progs, cfgVelocity = vel, cfgReverb = verb}
-      case parseOpts opts base of
+    piece@Piece {pieceMusic = music} : _ ->
+      case parseOpts opts (configFor piece) of
         Right cfg -> run cfg music
         Left err -> die' (err <> "\n" <> usage)
     [] -> die' ("Unknown piece " <> show name <> ". Try: Music list")
+
+-- | Stopped by systemd or @kill@, it should fall silent just as after Ctrl-C.
+deck :: DeckConfig -> IO ()
+deck cfg = do
+  hSetBuffering stdout LineBuffering
+  me <- myThreadId
+  _ <- installHandler sigTERM (Catch (throwTo me UserInterrupt)) Nothing
+  runDeck cfg pieces
+
+deckOpts :: [String] -> DeckConfig -> Either String DeckConfig
+deckOpts [] cfg = Right cfg
+deckOpts ("--page" : v : more) cfg = deckOpts more cfg {deckPage = v}
+deckOpts ("--port" : v : more) cfg = deckOpts more cfg {deckPort = Just v}
+deckOpts ("--program" : v : more) cfg = do
+  n <- readArg "--program" v
+  deckOpts more cfg {deckProgram = max 0 (min 127 n)}
+deckOpts (o : _) _ = Left ("Unknown option " <> o)
 
 parseOpts :: [String] -> PlayConfig -> Either String PlayConfig
 parseOpts [] cfg = Right cfg

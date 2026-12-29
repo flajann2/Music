@@ -43,6 +43,34 @@ cabal run Music -- ports
 =play= finds FluidSynth or TiMidity on its own; use =--port 128:0= or
 =--port fluid= to choose. Ctrl-C stops cleanly (all notes off).
 
+* From a Stream Deck
+
+With [[https://github.com/flajann2/powerdeck][PowerDeck]] running, a page of your deck can play:
+
+#+begin_src fish
+cabal run Music -- deck
+#+end_src
+
+It answers to the page called "Music", so make one in PowerDeck, or name another
+with =--page=. On that page:
+
+- The first five keys start the five pieces, in the order of =Music list=. The
+  same key again stops the piece, and another one changes to that.
+- The keys after those are notes, the white keys of a piano from middle C up. Each
+  sounds for as long as you hold it, over a piece too. =--program 48= plays them
+  with strings, or give any other General MIDI instrument from 0 to 127.
+
+Give a piece's key a second state in PowerDeck, with another colour perhaps, and
+it shows that while the piece plays. The keys need no command of their own.
+
+FluidSynth has to be running first. PowerDeck can come and go: this finds it again.
+It needs a PowerDeck that takes plugins, as the one from the AUR does from 0.1.2.0,
+and the ZeroMQ library (=aura -S zeromq=).
+
+The two talk through [[https://github.com/flajann2/postillon][Postillon]], with PowerDeck as the router and this as a dealer. The
+code is in =deck/Music/Deck.hs=. Set =POWERDECK_PLUGINS= to where PowerDeck listens
+if that is not the usual place, on another machine for instance.
+
 * The model
 
 | Module             | What it gives you                                                         |

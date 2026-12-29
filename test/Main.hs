@@ -1,5 +1,6 @@
 {-# LANGUAGE Arrows    #-}
 {-# LANGUAGE DataKinds #-}
+{-# LANGUAGE OverloadedStrings #-}
 
 module Main (main) where
 
@@ -15,6 +16,7 @@ import qualified Ex.StarGate
 import qualified Ex.Zarathustra
 import GHC.Float (castFloatToWord32)
 import Music
+import Music.Deck
 import Music.Render (normalizeWav)
 import System.Directory (getTemporaryDirectory, removeFile)
 import System.Exit (exitFailure)
@@ -49,6 +51,17 @@ main = do
   check "noteName" ["C4", "C#4", "B3", "A0"] (fmap noteName [0, 1, -1, fromMidi 21])
   check "tintinnabuli superior voice" [2, 2, 4, 4, 7, 7] $
     fmap (noteDegree . superior) [0, 1, 2, 3, 4, 5 :: Note 7]
+
+  -- Stream Deck --------------------------------------------------------
+  check "pieces come first, then the white keys from middle C"
+    [PlayPiece 0, PlayPiece 4, HoldNote 60, HoldNote 62, HoldNote 64, HoldNote 65, HoldNote 76] $
+    fmap (meaning 5) [0, 4, 5, 6, 7, 8, 14]
+  check "no note is too high for MIDI" [HoldNote 127, Nothing'] $
+    fmap (meaning 0) [39, 40]
+  -- What PowerDeck sends: [1, "A1", 2, "Music", 7]
+  check "PowerDeck's messages are understood" (Right (Released "A1" 2 "Music" 7)) $
+    unpack (BS.pack [0x85, 1, 0x62, 0x41, 0x31, 2, 0x65, 0x4d, 0x75, 0x73, 0x69, 0x63, 7])
+  check "and ours are what it expects" (BS.pack [0x85, 1, 0x60, 2, 0, 2]) (pack (ShowState "" 2 0 2))
 
   -- Voice leading ------------------------------------------------------
   let cMajor = chord triad :: Vertical 3 (Note 7)

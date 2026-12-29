@@ -1,5 +1,11 @@
 #+TITLE: Revision history for Music
 
+* Not released yet
+
+- =Music deck=: play from a Stream Deck, as a plugin of PowerDeck. Keys start and
+  stop the pieces, and play notes for as long as they are held.
+- =configFor=, how a piece asks to be played, and =choosePort= in =Music.Play=.
+
 * 0.1.0.0 — 2026-11-29
 
 - FRP core: =Signal=, =SF= arrow with =proc= notation, =Event= and the

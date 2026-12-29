@@ -8,6 +8,7 @@ module Music.Play
   , playWith
   , PlayConfig (..)
   , defaultConfig
+  , configFor
   , printNotes
   , schedule
   , Action (..)
@@ -23,6 +24,7 @@ module Music.Play
     -- * Ports
   , MidiPort (..)
   , showPorts
+  , choosePort
   ) where
 
 import Control.Concurrent (threadDelay)
@@ -161,6 +163,16 @@ defaultConfig =
     , cfgReverb = 40
     , cfgPrograms = []
     , cfgUntil = Nothing
+    }
+
+-- | How a piece asks to be played.
+configFor :: Piece -> PlayConfig
+configFor p =
+  defaultConfig
+    { cfgTempo = pieceTempo p
+    , cfgPrograms = piecePrograms p
+    , cfgVelocity = pieceVelocity p
+    , cfgReverb = pieceReverb p
     }
 
 ------------------------------------------------------------------------------
