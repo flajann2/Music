@@ -20,6 +20,8 @@ module Ex.StarGate
   ( song
   , piece
   , band
+  , timeline
+  , randoms
   ) where
 
 import Music

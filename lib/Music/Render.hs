@@ -52,7 +52,7 @@ defaultRender =
     , renderPeakDb = -1
     , renderFluidOptions =
         [ "-o", "synth.reverb.room-size=0.9"
-        , "-o", "synth.reverb.width=100"
+        , "-o", "synth.reverb.width=1"
         , "-o", "synth.reverb.level=0.9"
         ]
     }

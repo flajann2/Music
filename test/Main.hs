@@ -14,6 +14,7 @@ import qualified Ex.DyadExpansion
 import qualified Ex.Profundo
 import Ex.Tintinnabuli (superior)
 import qualified Ex.StarGate
+import qualified Ex.Wormhole
 import qualified Ex.Zarathustra
 import Data.Word (Word8)
 import GHC.Float (castFloatToWord32)
@@ -196,6 +197,24 @@ main = do
     and [soundOnset a + soundDuration a <= soundOnset b | v <- pVoices, (a, b) <- zip v (drop 1 v), soundPitches a == soundPitches b]
   check "profundo: ends in D major" [38, 45, 50, 54] $
     concatMap soundPitches [last (filter ((< 34) . soundOnset) v) | v <- [pVoices !! 0, pVoices !! 2, pVoices !! 3, pVoices !! 4]]
+
+  let wVoices = toVoices Ex.Wormhole.song
+      onsets' = fmap soundOnset (concat (take 1 (drop 3 wVoices)))
+      within a b = length (filter (\t -> t >= a && t < b) onsets')
+      loudness t = sum [sampleEnvelope e t | Just e <- toExpressions Ex.Wormhole.song]
+  check "wormhole: eleven parts, all swelling, none of them on the channel for held notes" (11, 11, True) $
+    (length wVoices, length [() | Just _ <- toExpressions Ex.Wormhole.song], 15 `notElem` take 11 channels)
+  check "wormhole: thunder comes ever sooner" True $
+    let gaps = zipWith (-) (drop 1 Ex.Wormhole.claps) Ex.Wormhole.claps in and (take 11 (zipWith (>=) gaps (drop 1 gaps)))
+  check "wormhole: drum strokes close in all the way to the peak" True $
+    let counts = [within t (t + 5) | t <- [5, 10, 15, 20]] in and (zipWith (<) counts (drop 1 counts))
+  check "wormhole: it grows to the peak, and is silent at the end" (True, 0) $
+    (and [loudness a < loudness b | (a, b) <- zip [2, 8, 14, 20] [8, 14, 20, Ex.Wormhole.peak]], loudness Ex.Wormhole.end)
+  check "wormhole: everything is over at the end, and no part runs into itself" (True, True) $
+    ( all (\s -> soundOnset s + soundDuration s <= Ex.Wormhole.end) (concat wVoices)
+    , and [soundOnset a + soundDuration a <= soundOnset b | v <- wVoices, (a, b) <- zip v (drop 1 v)] )
+  check "wormhole: its ground is as low as a piano goes, and no higher than C2" (21, True) $
+    let ps = concatMap soundPitches (head' wVoices) in (minimum ps, maximum ps <= 36)
 
   -- MIDI files ---------------------------------------------------------
   check "vlq encodes like the MIDI spec" [[0], [0x7F], [0x81, 0], [0xFF, 0x7F], [0x81, 0x80, 0x80, 0]] $

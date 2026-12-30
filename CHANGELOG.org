@@ -7,6 +7,9 @@
   any size of deck, and an XL becomes a piano of two octaves. The synth and PowerDeck
   may restart meanwhile, and decks may come and go. Each note is printed as it is played.
 - =profundo=: an original legato chant for deep voices.
+- =wormhole=: an original crescendo of thunder.
+- Reverb width 1, not 100, in =render= and in the FluidSynth options here. At 100 the two
+  channels were opposites, and the bass cancelled out.
 - =configFor=, how a piece asks to be played, and =choosePort= in =Music.Play=.
 
 * 0.1.0.0 — 2026-11-29

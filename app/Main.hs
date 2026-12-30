@@ -5,6 +5,7 @@ import qualified Ex.DyadExpansion
 import qualified Ex.Profundo
 import qualified Ex.StarGate
 import qualified Ex.Tintinnabuli
+import qualified Ex.Wormhole
 import qualified Ex.Zarathustra
 import Control.Concurrent (myThreadId, throwTo)
 import Control.Exception (AsyncException (UserInterrupt))
@@ -25,6 +26,7 @@ pieces =
   , Ex.Zarathustra.piece
   , Ex.StarGate.piece
   , Ex.Profundo.piece
+  , Ex.Wormhole.piece
   ]
 
 usage :: String
