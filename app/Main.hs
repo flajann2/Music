@@ -2,6 +2,7 @@ module Main (main) where
 
 import qualified Ex.Chorale
 import qualified Ex.DyadExpansion
+import qualified Ex.Profundo
 import qualified Ex.StarGate
 import qualified Ex.Tintinnabuli
 import qualified Ex.Zarathustra
@@ -23,6 +24,7 @@ pieces =
   , Ex.Chorale.piece
   , Ex.Zarathustra.piece
   , Ex.StarGate.piece
+  , Ex.Profundo.piece
   ]
 
 usage :: String
@@ -49,7 +51,6 @@ usage =
     , "  --midi-only        only write the .mid file"
     , ""
     , "Deck options:"
-    , "  --page NAME    the page of the deck to use (default Music)"
     , "  --program N    General MIDI instrument for the notes, 0-127 (default 0, piano)"
     , "  --port P       as above"
     ]
@@ -99,7 +100,6 @@ deck cfg = do
 
 deckOpts :: [String] -> DeckConfig -> Either String DeckConfig
 deckOpts [] cfg = Right cfg
-deckOpts ("--page" : v : more) cfg = deckOpts more cfg {deckPage = v}
 deckOpts ("--port" : v : more) cfg = deckOpts more cfg {deckPort = Just v}
 deckOpts ("--program" : v : more) cfg = do
   n <- readArg "--program" v

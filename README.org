@@ -45,31 +45,39 @@ cabal run Music -- ports
 
 * From a Stream Deck
 
-With [[https://github.com/flajann2/powerdeck][PowerDeck]] running, a page of your deck can play:
+With [[https://github.com/flajann2/powerdeck][PowerDeck]] running, your deck can play. There is nothing to set up there: this sends
+its own pages.
 
 #+begin_src fish
 cabal run Music -- deck
 #+end_src
 
-It answers to the page called "Music", so make one in PowerDeck, or name another
-with =--page=. On that page:
+- *Scores* comes forward first, with a key for each piece in =Music list=. A key starts
+  its piece and is green while that plays. The same key again stops it, and another one
+  changes to that.
+- *Keys* is a keyboard: every semitone from middle C on a deck with 15 keys or more, or
+  the white keys on a smaller one. A note sounds for as long as you hold its key, over
+  a piece too, and you can hold several. Two more keys move it by an octave.
+  =--program 48= plays the notes with strings, or give any other General MIDI
+  instrument from 0 to 127.
 
-- The first five keys start the five pieces, in the order of =Music list=. The
-  same key again stops the piece, and another one changes to that.
-- The keys after those are notes, the white keys of a piano from middle C up. Each
-  sounds for as long as you hold it, over a piece too. =--program 48= plays them
-  with strings, or give any other General MIDI instrument from 0 to 127.
-
-Give a piece's key a second state in PowerDeck, with another colour perhaps, and
-it shows that while the piece plays. The keys need no command of their own.
+Stop this, and its keys go grey until you start it again. You can copy any of them to a
+page of your own in PowerDeck, and they play from there too.
 
 FluidSynth has to be running first. PowerDeck can come and go: this finds it again.
-It needs a PowerDeck that takes plugins, as the one from the AUR does from 0.1.2.0,
-and the ZeroMQ library (=aura -S zeromq=).
+It needs the ZeroMQ library (=aura -S zeromq=), and a PowerDeck later than 0.1.6.0 that
+takes plugins, as the ones from the AUR do.
 
-The two talk through [[https://hackage.haskell.org/package/postillon][Postillon]], with PowerDeck as the router and this as a dealer. The
-code is in =deck/Music/Deck.hs=. Set =POWERDECK_PLUGINS= to where PowerDeck listens
-if that is not the usual place, on another machine for instance.
+The two talk through [[https://hackage.haskell.org/package/postillon][Postillon]], with PowerDeck as the router and this as a dealer. What is
+on the pages is in =deck/Music/Deck.hs=, and the protocol is in PowerDeck's README, under
+"Pages from a program". Set =POWERDECK_PLUGINS= to where PowerDeck listens if that is not
+the usual place, on another machine for instance.
+
+** How soon a note sounds
+A key press becomes a MIDI note in one to four milliseconds. What you hear after that is
+up to FluidSynth: it collects sound in a buffer before it plays any. A smaller one, such as
+=-o audio.period-size=64 -o audio.periods=2=, answers sooner, but crackles if the
+computer cannot keep up.
 
 * The model
 
@@ -132,6 +140,9 @@ To add it to the command line, give it a =Piece= and list it in
   /2001/ Star Gate sequence: a drifting chromatic band, voices on
   out-of-phase cycles, over a rumble of sub-bass clusters, irregular
   timpani rolls and a pitched-down sea wash, all swelling.
+- =Ex.Profundo= — an original legato chant for deep voices. Each verse rises to a long
+  reciting tone and falls again in one breath: solo basses, then parallel fifths,
+  then slow chords, over a hummed drone.
 
 * Notes
 

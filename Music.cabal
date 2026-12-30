@@ -31,6 +31,7 @@ library
   exposed-modules:
     Ex.Chorale
     Ex.DyadExpansion
+    Ex.Profundo
     Ex.StarGate
     Ex.Tintinnabuli
     Ex.Zarathustra
@@ -68,7 +69,10 @@ library
 library deck
   import:           shared
   hs-source-dirs:   deck
-  exposed-modules:  Music.Deck
+  exposed-modules:
+    Music.Deck
+    Music.Deck.Client
+    Music.Deck.Message
   build-depends:
     , base        ^>=4.22.0.0
     , bytestring  >=0.11    && <0.13
@@ -76,6 +80,8 @@ library deck
     , Music
     , postillon   >=0.2     && <0.3
     , serialise   >=0.2     && <0.3
+    , stm         >=2.5     && <2.6
+    , async       >=2.2     && <2.3
     , text        >=2.0     && <2.2
 
 executable Music

@@ -11,12 +11,16 @@ import qualified Data.ByteString.Lazy as BL
 import Data.IORef
 import qualified Ex.Chorale
 import qualified Ex.DyadExpansion
+import qualified Ex.Profundo
 import Ex.Tintinnabuli (superior)
 import qualified Ex.StarGate
 import qualified Ex.Zarathustra
+import Data.Word (Word8)
 import GHC.Float (castFloatToWord32)
 import Music
 import Music.Deck
+import Music.Deck.Client (Design (..))
+import Music.Deck.Message
 import Music.Render (normalizeWav)
 import System.Directory (getTemporaryDirectory, removeFile)
 import System.Exit (exitFailure)
@@ -53,15 +57,30 @@ main = do
     fmap (noteDegree . superior) [0, 1, 2, 3, 4, 5 :: Note 7]
 
   -- Stream Deck --------------------------------------------------------
-  check "pieces come first, then the white keys from middle C"
-    [PlayPiece 0, PlayPiece 4, HoldNote 60, HoldNote 62, HoldNote 64, HoldNote 65, HoldNote 76] $
-    fmap (meaning 5) [0, 4, 5, 6, 7, 8, 14]
-  check "no note is too high for MIDI" [HoldNote 127, Nothing'] $
-    fmap (meaning 0) [39, 40]
-  -- What PowerDeck sends: [1, "A1", 2, "Music", 7]
-  check "PowerDeck's messages are understood" (Right (Released "A1" 2 "Music" 7)) $
-    unpack (BS.pack [0x85, 1, 0x62, 0x41, 0x31, 2, 0x65, 0x4d, 0x75, 0x73, 0x69, 0x63, 7])
-  check "and ours are what it expects" (BS.pack [0x85, 1, 0x60, 2, 0, 2]) (pack (ShowState "" 2 0 2))
+  check "what a key says is what it means" (fmap Just meanings) (fmap (meaning . command) meanings)
+  check "and nothing else means anything" [Nothing, Nothing, Nothing] (fmap meaning ["", "note x", "quit"])
+  check "a keyboard has every semitone from middle C, or only the white keys if it is small" ([60 .. 71], [60, 62, 64]) (notesFor 4 12, notesFor 4 3)
+  check "no note is too high for MIDI" [120 .. 127] (notesFor 9 12)
+  let deck = DeckShape "A1" 5 3 72 True
+      mini = DeckShape "B2" 3 2 80 False
+      song' name = Ex.Profundo.piece {pieceName = name}
+      Design sheets pics = design 4 (fmap song' ["a", "b", "c", "d", "e", "f"]) [deck, mini]
+      pads d = [(sheetId s, sheetPads s) | s <- sheets, sheetDeck s == d]
+  check "each deck has its scores and a keyboard, on more pages if it is small"
+    (["scores", "keys"], ["scores", "scores 2", "keys"]) (fmap fst (pads "A1"), fmap fst (pads "B2"))
+  check "a deck of 15 has a whole octave, and every key fits" ([0 .. 14], True)
+    ( fmap padKey (concat (lookup "keys" (pads "A1")))
+    , and [padKey k < size | (d, size) <- [("A1", 15), ("B2", 6)], (_, ks) <- pads d, k <- ks] )
+  check "no key is there twice, and every picture and page exists" (True, True, True)
+    ( and [length ks == length (filter (`elem` fmap padKey ks) [0 .. 14]) | s <- sheets, let ks = sheetPads s]
+    , and [padPicture f `elem` ("" : fmap pictureName pics) | s <- sheets, k <- sheetPads s, f <- padFaces k]
+    , and [i `elem` fmap fst (pads (sheetDeck s)) | s <- sheets, k <- sheetPads s, ToSheet i <- [padNext k]] )
+  check "pieces can be found again, to light their keys" [("A1", "scores", 5), ("B2", "scores 2", 1)] $
+    pieceKeys (fmap song' ["a", "b", "c", "d", "e", "f"]) [deck, mini] "f"
+  -- The same as PowerDeck.Plugins.Message has it.
+  check "PowerDeck's messages are understood" (Right (CommandDown "note 60" "A1" 3 7)) $
+    unpack (BS.pack ([0x85, 7, 0x67] <> bytes "note 60" <> [0x62, 0x41, 0x31, 3, 7]))
+  check "and ours are what it expects" (BS.pack ([0x82, 3, 0x61] <> bytes "m")) (pack (Resume "m"))
 
   -- Voice leading ------------------------------------------------------
   let cMajor = chord triad :: Vertical 3 (Note 7)
@@ -150,6 +169,19 @@ main = do
   check "stargate: the corridor is a tight cluster" True $
     let (_, w) = Ex.StarGate.band 24 in w <= 4
 
+  let pVoices = toVoices Ex.Profundo.song
+      basses' = head' pVoices
+  check "profundo: seven parts, all swelling" (7, 7) (length pVoices, length [() | Just _ <- toExpressions Ex.Profundo.song])
+  check "profundo: every verse takes three bars" [3, 3, 3, 3] (fmap durationH Ex.Profundo.verses)
+  check "profundo: deep, with the basses never above D3" (True, True) $
+    (all (<= 62) (concatMap soundPitches (concat pVoices)), all (<= 50) (concatMap soundPitches basses'))
+  check "profundo: legato, with no gap inside a verse and eight breaths between them" 8 $
+    length [() | (a, b) <- zip (take 80 basses') (drop 1 basses'), soundOnset a + soundDuration a < soundOnset b]
+  check "profundo: a note never runs into itself" True $
+    and [soundOnset a + soundDuration a <= soundOnset b | v <- pVoices, (a, b) <- zip v (drop 1 v), soundPitches a == soundPitches b]
+  check "profundo: ends in D major" [38, 45, 50, 54] $
+    concatMap soundPitches [last (filter ((< 34) . soundOnset) v) | v <- [pVoices !! 0, pVoices !! 2, pVoices !! 3, pVoices !! 4]]
+
   -- MIDI files ---------------------------------------------------------
   check "vlq encodes like the MIDI spec" [[0], [0x7F], [0x81, 0], [0xFF, 0x7F], [0x81, 0x80, 0x80, 0]] $
     fmap vlq [0, 127, 128, 0x3FFF, 0x200000]
@@ -188,6 +220,8 @@ main = do
     exitFailure
   putStrLn "all tests passed"
   where
+    meanings = [PlayPiece "star gate", HoldNote 60, Shift (-1), Shift 1]
+    bytes = fmap (fromIntegral . fromEnum) :: String -> [Word8]
     head' (x : _) = x
     head' [] = []
 
