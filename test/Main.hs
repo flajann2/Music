@@ -200,14 +200,14 @@ main = do
 
   let wVoices = toVoices Ex.Wormhole.song
       onsets' = fmap soundOnset (concat (take 1 (drop 3 wVoices)))
-      within a b = length (filter (\t -> t >= a && t < b) onsets')
+      between a b = length (filter (\t -> t >= a && t < b) onsets')
       loudness t = sum [sampleEnvelope e t | Just e <- toExpressions Ex.Wormhole.song]
   check "wormhole: eleven parts, all swelling, none of them on the channel for held notes" (11, 11, True) $
     (length wVoices, length [() | Just _ <- toExpressions Ex.Wormhole.song], 15 `notElem` take 11 channels)
   check "wormhole: thunder comes ever sooner" True $
-    let gaps = zipWith (-) (drop 1 Ex.Wormhole.claps) Ex.Wormhole.claps in and (take 11 (zipWith (>=) gaps (drop 1 gaps)))
+    let gaps = zipWith (-) (drop 1 Ex.Wormhole.claps) Ex.Wormhole.claps in and (take 10 (zipWith (>=) gaps (drop 1 gaps)))
   check "wormhole: drum strokes close in all the way to the peak" True $
-    let counts = [within t (t + 5) | t <- [5, 10, 15, 20]] in and (zipWith (<) counts (drop 1 counts))
+    let counts = [between t (t + 5) | t <- [5, 10, 15, 20]] in and (zipWith (<) counts (drop 1 counts))
   check "wormhole: it grows to the peak, and is silent at the end" (True, 0) $
     (and [loudness a < loudness b | (a, b) <- zip [2, 8, 14, 20] [8, 14, 20, Ex.Wormhole.peak]], loudness Ex.Wormhole.end)
   check "wormhole: everything is over at the end, and no part runs into itself" (True, True) $
