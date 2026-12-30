@@ -16,6 +16,8 @@ module Music.Deck
   , command
   , meaning
   , notesFor
+  , Keyboard (..)
+  , keyboardFor
 
     -- * What is on the pages
   , design
@@ -78,6 +80,33 @@ notesFor octave room = takeWhile (<= 127) . take room $
 black :: Int -> Bool
 black p = p `mod` 12 `elem` [1, 3, 6, 8, 10]
 
+-- | Where things are on a deck: each note by its key, and the keys that move the
+-- keyboard down and up and lead to the scores.
+data Keyboard = Keyboard
+  { keyNotes :: [(Int, Int)] -- ^ Key, from 0 at the top left, and MIDI note
+  , keyDown, keyUp, keyScores :: Int
+  }
+  deriving (Eq, Show)
+
+-- | A keyboard that fits a deck with so many columns and rows. Eight columns are enough
+-- for a piano: a row of white keys from C to C with the black ones above, where they
+-- belong, and the lowest octave nearest to the player. The keys that are not notes go
+-- where a piano has no black key either. Smaller decks have the notes one after
+-- the other.
+keyboardFor :: Int -> Int -> Int -> Keyboard
+keyboardFor octave cols rows
+  | cols >= 8 && manuals > 0 =
+      Keyboard [n | o <- [0 .. manuals - 1], n@(_, p) <- manual o, p <= 127] 0 3 7
+  | otherwise = Keyboard (zip [0 ..] (notesFor octave (size - 3))) (size - 3) (size - 2) (size - 1)
+  where
+    size = cols * rows
+    manuals = rows `div` 2
+    manual o =
+      [ (row * cols + col, 12 * (octave + 1 + o) + step)
+      | (row, steps) <- [(top o, [(1, 1), (2, 3), (4, 6), (5, 8), (6, 10)]), (top o + 1, zip [0 ..] [0, 2, 4, 5, 7, 9, 11, 12])]
+      , (col, step) <- steps ]
+    top o = 2 * (manuals - 1 - o)
+
 -- | The pages, for decks of any size. Those with more pieces than keys get more pages.
 design :: Int -> [Piece] -> [DeckShape] -> Design
 design octave pieces decks = Design (concatMap pages decks) pictures
@@ -87,23 +116,28 @@ design octave pieces decks = Design (concatMap pages decks) pictures
 
     scores d i some = Sheet (deckSerial d) (scoresPage i) (if i == 0 then "Scores" else "Scores " <> number (i + 1)) $
       [ Pad k (command (PlayPiece (pieceName p))) Stay 1
-          [ (named p) {padPicture = "play", padPaper = "#1f2430"}, (named p) {padPicture = "stop", padPaper = "#14532d"} ]
+          [ (named d p) {padPicture = "play", padPaper = "#1f2430"}, (named d p) {padPicture = "stop", padPaper = "#14532d"} ]
       | (k, p) <- zip [0 ..] some ]
       <> [ Pad (size d - 2) "" (ToSheet (if i + 1 < length (paged d pieces) then scoresPage (i + 1) else "keys")) 1
-             [small (if i + 1 < length (paged d pieces) then "More" else "Keys") "keys"]
-         , Pad (size d - 1) "" Home 1 [small "Home" "home"] ]
+             [small d (if i + 1 < length (paged d pieces) then "More" else "Keys") "keys"]
+         , Pad (size d - 1) "" Home 1 [small d "Home" "home"] ]
 
     keyboard d = Sheet (deckSerial d) "keys" "Keys" $
-      [ Pad k (command (HoldNote p)) Stay 1 [if black p then (padFace (label p)) {padPaper = "#101014"} else (padFace (label p)) {padPaper = "#f4f1ea", padInk = "#101014"}]
-      | (k, p) <- zip [0 ..] (notesFor octave (size d - 3)) ]
-      <> [ Pad (size d - 3) (command (Shift (-1))) Stay 1 [(padFace "Octave\n\8722") {padPaper = "#312e81"}]
-         , Pad (size d - 2) (command (Shift 1)) Stay 1 [(padFace "Octave\n+") {padPaper = "#312e81"}]
-         , Pad (size d - 1) "" (ToSheet (scoresPage 0)) 1 [small "Scores" "play"] ]
+      [Pad k (command (HoldNote p)) Stay 1 [note d p] | (k, p) <- keyNotes board]
+      <> [ Pad (keyDown board) (command (Shift (-1))) Stay 1 [(sized d 14 "Octave\n\8722") {padPaper = "#312e81"}]
+         , Pad (keyUp board) (command (Shift 1)) Stay 1 [(sized d 14 "Octave\n+") {padPaper = "#312e81"}]
+         , Pad (keyScores board) "" (ToSheet (scoresPage 0)) 1 [small d "Scores" "play"] ]
+      where board = keyboardFor octave (deckColumns d) (deckRows d)
 
+    note d p
+      | black p = (sized d 14 (label p)) {padPaper = "#101014"}
+      | otherwise = (sized d 14 (label p)) {padPaper = "#f4f1ea", padInk = "#101014"}
     -- Small enough for the longest name.
-    named p = (padFace (T.pack (pieceName p))) {padSize = 10}
-    small t picture = (padFace t) {padSize = 12, padPicture = picture, padPaper = "#312e81"}
+    named d p = sized d 10 (T.pack (pieceName p))
+    small d t picture = (sized d 12 t) {padPicture = picture, padPaper = "#312e81"}
     label = T.pack . noteName . fromMidi
+    -- Text in proportion to the key. The sizes are for keys of 72 pixels.
+    sized d n t = (padFace t) {padSize = if deckPixels d > 0 then round (n * fromIntegral (deckPixels d) / 72 :: Double) else round n}
 
 -- | The pieces on each of the pages for them, leaving room for the two keys that lead
 -- elsewhere.
@@ -180,7 +214,7 @@ follow cfg pieces out synth = do
   playing <- newIORef Nothing
   octave <- newIORef 4
   decks <- newIORef []
-  shown <- newIORef False
+  shown <- newIORef Set.empty -- the decks our pages have come forward on
   events <- newChan
   let pages ds = writeIORef decks ds >> (\o -> design o pieces ds) <$> readIORef octave
 
@@ -197,11 +231,13 @@ follow cfg pieces out synth = do
         KeyUp said _ | Just (HoldNote p) <- meaning said -> noteOff p
         KeyUp _ _ -> pure ()
         Ready -> do
+          -- Once on each deck. After that, which page it shows is up to the player.
+          there <- Set.fromList . fmap deckSerial <$> readIORef decks
           already <- readIORef shown
-          unless already $ do
-            writeIORef shown True
-            putStrLn "Your pages are on the deck."
-            showSheet powerdeck "" (scoresPage 0)
+          forM_ (there Set.\\ already) $ \d -> do
+            putStrLn ("Your pages are on the deck" <> (if T.null d then "." else " " <> T.unpack d <> "."))
+            showSheet powerdeck d (scoresPage 0)
+          writeIORef shown (Set.union there already)
           -- It has kept them as they were, which may be as we left them last time.
           now <- fmap playingPiece <$> readIORef playing
           forM_ pieces $ \p -> light powerdeck (pieceName p) (now == Just (pieceName p))

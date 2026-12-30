@@ -55,11 +55,10 @@ cabal run Music -- deck
 - *Scores* comes forward first, with a key for each piece in =Music list=. A key starts
   its piece and is green while that plays. The same key again stops it, and another one
   changes to that.
-- *Keys* is a keyboard: every semitone from middle C on a deck with 15 keys or more, or
-  the white keys on a smaller one. A note sounds for as long as you hold its key, over
-  a piece too, and you can hold several. Two more keys move it by an octave.
-  =--program 48= plays the notes with strings, or give any other General MIDI
-  instrument from 0 to 127.
+- *Keys* is a keyboard, from middle C up. A note sounds for as long as you hold its key,
+  over a piece too, and you can hold as many as you like. Two more keys move it by an
+  octave. =--program 48= plays the notes with strings, or give any other General
+  MIDI instrument from 0 to 127.
 
 Stop this, and its keys go grey until you start it again. You can copy any of them to a
 page of your own in PowerDeck, and they play from there too.
@@ -68,10 +67,63 @@ FluidSynth has to be running first. PowerDeck can come and go: this finds it aga
 It needs the ZeroMQ library (=aura -S zeromq=), and a PowerDeck later than 0.1.6.0 that
 takes plugins, as the ones from the AUR do.
 
-The two talk through [[https://hackage.haskell.org/package/postillon][Postillon]], with PowerDeck as the router and this as a dealer. What is
-on the pages is in =deck/Music/Deck.hs=, and the protocol is in PowerDeck's README, under
-"Pages from a program". Set =POWERDECK_PLUGINS= to where PowerDeck listens if that is not
-the usual place, on another machine for instance.
+** On decks of other sizes
+The pages are laid out for the deck you have:
+
+| Deck                    | Keys | Scores on a page | Keyboard                                 |
+|-------------------------+------+------------------+------------------------------------------|
+| Mini                    |  3×2 |                4 | 3 white keys                             |
+| Neo, Plus               |  4×2 |                6 | 5 white keys                             |
+| Original, MK.2, V2      |  5×3 |               13 | an octave, every semitone                |
+| XL                      |  8×4 |               30 | a piano of two octaves                   |
+
+On an XL the white keys are in rows from C to C, with the black ones above them where they
+belong. The lower octave is the one nearest to you, and the octave and Scores keys are
+where a piano has no black key:
+
+#+begin_example
+Oct-  C#5   D#5   Oct+  F#5   G#5   A#5   Scores
+C5    D5    E5    F5    G5    A5    B5    C6
+      C#4   D#4         F#4   G#4   A#4
+C4    D4    E4    F4    G4    A4    B4    C5
+#+end_example
+
+If there are more scores than fit, a More key leads to the next page. You can change decks
+while this runs, or have several: each gets pages of its own size. They all share one
+octave setting. Only the 15-key deck has been tried for real so far. The others have
+been tried on simulated ones.
+
+** How it talks to PowerDeck
+The two talk over ZeroMQ, through [[https://hackage.haskell.org/package/postillon][Postillon]], with PowerDeck as the router and this as a
+dealer called =haskell-music=. The protocol is in PowerDeck's README, under "Pages from a
+program". This is what we make of it:
+
+| Page                          | Title             | On it                          |
+|-------------------------------+-------------------+--------------------------------|
+| =scores=, =scores 2= and so on | Scores, Scores 2  | the pieces, More or Keys, Home |
+| =keys=                        | Keys              | the keyboard                   |
+
+| Command       | When its key goes down                         | When it comes up |
+|---------------+------------------------------------------------+------------------|
+| =piece NAME=  | plays that piece, or stops it if it is playing |                  |
+| =note N=      | starts MIDI note N                             | ends it          |
+| =octave N=    | moves the keyboard by N octaves, -1 or 1       |                  |
+
+- More, Keys, Scores and Home have no command. PowerDeck turns those pages itself.
+- A piece's key has two states, idle and playing. We say which one it is in, also when a
+  piece ends by itself, and after every reconnection.
+- PowerDeck says how many columns and rows each deck has when we connect, and again
+  whenever one is plugged in or unplugged. =design= makes the pages from that, and
+  =keyboardFor= says where the notes go. Text grows with the size of the keys.
+- Changing the octave sends a new design. Only the keys that differ are drawn again.
+- A key that comes up brings the command it went down with. So a note always ends, even
+  if you change the octave or the page while you hold it.
+- If PowerDeck goes away, held notes end, and a piece plays on.
+
+What is on the pages and what the commands do is in =deck/Music/Deck.hs=.
+=deck/Music/Deck/Client.hs= and =Message.hs= are PowerDeck's own side of this for clients.
+Set =POWERDECK_PLUGINS= to where PowerDeck listens if that is not the usual place, on
+another machine for instance.
 
 ** How soon a note sounds
 A key press becomes a MIDI note in one to four milliseconds. What you hear after that is

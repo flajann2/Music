@@ -75,6 +75,21 @@ main = do
     ( and [length ks == length (filter (`elem` fmap padKey ks) [0 .. 14]) | s <- sheets, let ks = sheetPads s]
     , and [padPicture f `elem` ("" : fmap pictureName pics) | s <- sheets, k <- sheetPads s, f <- padFaces k]
     , and [i `elem` fmap fst (pads (sheetDeck s)) | s <- sheets, k <- sheetPads s, ToSheet i <- [padNext k]] )
+  let xl = keyboardFor 4 8 4
+      shapes = [(3, 2), (4, 2), (5, 3), (8, 4), (8, 2), (9, 5)]
+      places k = keyDown k : keyUp k : keyScores k : fmap fst (keyNotes k)
+      row n = [lookup k (keyNotes xl) | k <- [8 * n .. 8 * n + 7]]
+  check "an XL is a piano of two octaves, the lower one nearest to you"
+    [ [Nothing, Just 73, Just 75, Nothing, Just 78, Just 80, Just 82, Nothing], fmap Just [72, 74, 76, 77, 79, 81, 83, 84]
+    , [Nothing, Just 61, Just 63, Nothing, Just 66, Just 68, Just 70, Nothing], fmap Just [60, 62, 64, 65, 67, 69, 71, 72] ] $
+    fmap row [0 .. 3]
+  check "on every size of deck, in every octave, each key does one thing and is there" [] $
+    [ (o, c, r) | (c, r) <- shapes, o <- [-1 .. 8], let k = keyboardFor o c r
+    , any (\x -> x < 0 || x >= c * r || length (filter (== x) (places k)) /= 1) (places k)
+        || any (\(_, p) -> p < 0 || p > 127) (keyNotes k) ]
+  check "a deck of 15 stays as it was" (Keyboard (zip [0 ..] [60 .. 71]) 12 13 14) (keyboardFor 4 5 3)
+  check "the pieces all fit on one page of an XL" ["scores", "keys"] $
+    case design 4 (fmap song' ["a", "b", "c", "d", "e", "f"]) [DeckShape "C3" 8 4 96 True] of Design ss _ -> fmap sheetId ss
   check "pieces can be found again, to light their keys" [("A1", "scores", 5), ("B2", "scores 2", 1)] $
     pieceKeys (fmap song' ["a", "b", "c", "d", "e", "f"]) [deck, mini] "f"
   -- The same as PowerDeck.Plugins.Message has it.

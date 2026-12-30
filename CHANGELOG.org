@@ -3,8 +3,9 @@
 * Not released yet
 
 - =Music deck=: play from a Stream Deck, as a client of PowerDeck. It sends its own pages:
-  the scores, and a keyboard whose notes sound for as long as they are held. The synth
-  and PowerDeck may restart meanwhile. Each note is printed as it is played.
+  the scores, and a keyboard whose notes sound for as long as they are held. They fit
+  any size of deck, and an XL becomes a piano of two octaves. The synth and PowerDeck
+  may restart meanwhile, and decks may come and go. Each note is printed as it is played.
 - =profundo=: an original legato chant for deep voices.
 - =configFor=, how a piece asks to be played, and =choosePort= in =Music.Play=.
 
