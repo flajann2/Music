@@ -18,6 +18,7 @@ import qualified Data.ByteString.Builder as B
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef
 import qualified Data.IntMap.Strict as IntMap
+import qualified Data.Map.Strict as Map
 import Data.List (isInfixOf, sortOn)
 import Data.Maybe (fromMaybe, mapMaybe)
 import Data.Time.Clock.POSIX (getPOSIXTime)
@@ -37,7 +38,7 @@ import System.Timeout (timeout)
 
 -- | How early notes are sent.
 ahead :: Seconds
-ahead = 0.15
+ahead = 0.3
 
 -- | How long notes and the hall may ring once the music is over.
 ringing :: Seconds
@@ -52,8 +53,11 @@ data Server = Server
   , serverFolder :: FilePath -- ^ For recordings
   , serverIds :: IORef Int
   , serverBuses :: IORef Int
-  , serverBuffers :: MVar (IntMap.IntMap Int) -- ^ By the number of the recording
+  , serverBuffers :: MVar (Map.Map Recording Int)
   }
+
+-- | By its number, and the loop it was prepared for.
+type Recording = (Int, Maybe (Int, Int))
 
 newServer :: Maybe FilePath -> (Maybe Seconds -> [Message] -> IO ()) -> IO () -> IO Server
 newServer wanted send sync = do
@@ -62,7 +66,7 @@ newServer wanted send sync = do
   cache <- getXdgDirectory XdgCache "haskell-music"
   let folder = cache <> "/" <> reverse (takeWhile (/= '/') (reverse (soundFontPath font))) <> "-" <> show size
   createDirectoryIfMissing True folder
-  Server send sync font folder <$> newIORef 1000 <*> newIORef firstBus <*> newMVar IntMap.empty
+  Server send sync font folder <$> newIORef 1000 <*> newIORef firstBus <*> newMVar Map.empty
 
 -- | Buses: 0 and 1 are what we hear. Then there are five for the hall, two as they
 -- are, two for the reverb and one for the chorus, and then five for each voice in turn.
@@ -79,7 +83,8 @@ hallNode = 2
 -- | Say what the synths are, and open the hall.
 open :: Server -> String -> Double -> IO ()
 open server hall gain = do
-  serverSend server Nothing [Message "/d_recv" [Blob (BL.toStrict definitions)]]
+  -- No complaints when a note is told to end that has already left
+  serverSend server Nothing [Message "/error" [I 0], Message "/d_recv" [Blob (BL.toStrict definitions)]]
   serverSync server
   serverSend server Nothing
     [ Message "/g_new" [I voicesGroup, I 0, I 0]
@@ -111,7 +116,7 @@ newPart server at setup = do
       velocity = max 1 (min 127 (setupVelocity setup))
       programs = IntMap.fromList [(p, zonesFor velocity (instrument (serverFont server) p)) | p <- setupPrograms setup]
       zonesOf = [IntMap.findWithDefault [] p programs | p <- setupPrograms setup]
-  buffers <- load server (fmap zoneSample (concat (IntMap.elems programs)))
+  buffers <- load server [(zoneSample z, zoneLoop z) | z <- concat (IntMap.elems programs)]
   voices <- fmap (IntMap.fromList . zip [0 ..]) . forM zonesOf $ \zones -> do
     group <- newId server
     notes <- newId server
@@ -134,7 +139,7 @@ newPart server at setup = do
         ids <- mapM (const (newId server)) tones
         press held (v, pitch) ids >>= mapM_ (end (at t))
         unless (null tones) $ send (at t)
-          [ start i notes bus (fromMaybe 0 (IntMap.lookup (sampleNumber (toneSample s)) buffers)) reverb s
+          [ start i notes bus (fromMaybe 0 (Map.lookup (sampleNumber (toneSample s), toneLoop s) buffers)) reverb s
           | (i, s) <- zip ids tones ]
     , partOff = \t v pitch -> release held (v, pitch) >>= mapM_ (end (at t))
     , partLevel = \t v x -> voice v $ \(_, _, node, _) -> send (at t) [Message "/n_set" (I node : controls [("level", x)])]
@@ -165,7 +170,7 @@ start node group bus buffer reverb t =
             ("decay", decay * drop' / 100), ("sustain", 10 ** (negate drop' / 20)), ("sustainCurve", negate drop' / 20 * log 10)
           , ("release", max 0.005 rel)
           ]
-            <> [x | Just (a, b) <- [toneLoop t], x <- [("loopStart", fromIntegral a), ("loopEnd", fromIntegral b)]]
+            <> maybe [("end", fromIntegral (sampleLength (toneSample t)))] (\(a, b) -> [("loopStart", fromIntegral b), ("loopLength", fromIntegral (b - a))]) (toneLoop t)
             <> [x | Just (c, q) <- [toneCutoff t], x <- [("cutoff", c), ("rq", 10 ** (negate (q - 3) / 20))]]
             <> moving (toneVibratoPitch t /= 0) (let (d, hz) = toneVibrato t in
                  [("vibratoDelay", d), ("vibratoRate", hz), ("vibratoPitch", toneVibratoPitch t)])
@@ -182,23 +187,23 @@ start node group bus buffer reverb t =
     moving yes xs = if yes then xs else []
 
 -- | Have recordings loaded, unless they are, and say which buffers they are in.
-load :: Server -> [Sample] -> IO (IntMap.IntMap Int)
+load :: Server -> [(Sample, Maybe (Int, Int))] -> IO (Map.Map Recording Int)
 load server samples = modifyMVar (serverBuffers server) $ \there -> do
-  let absent = IntMap.elems (IntMap.fromList [(sampleNumber s, s) | s <- samples] `IntMap.difference` there)
-      new = zip [IntMap.size there ..] absent
+  let absent = Map.elems (Map.fromList [((sampleNumber s, loop), (s, loop)) | (s, loop) <- samples] `Map.difference` there)
+      new = zip [Map.size there ..] absent
   forM_ (inTens new) $ \some -> do
-    forM_ some $ \(buffer, s) -> do
-      let path = serverFolder server <> "/" <> show (sampleNumber s) <> ".wav"
+    forM_ some $ \(buffer, (s, loop)) -> do
+      let path = serverFolder server <> "/" <> show (sampleNumber s) <> maybe "" (\(a, b) -> "-" <> show a <> "-" <> show b) loop <> ".wav"
       known <- doesFileExist path
       unless known $ do
         -- Whole or not at all, also with two of us at it
         (part, h) <- openBinaryTempFile (serverFolder server) "part.wav"
         hClose h
-        writeSample (serverFont server) s part
+        writeSample (serverFont server) s loop part
         renameFile part path
       serverSend server Nothing [Message "/b_allocRead" [I buffer, S path, I 0, I 0]]
     serverSync server
-  let now = IntMap.union there (IntMap.fromList [(sampleNumber s, buffer) | (buffer, s) <- new])
+  let now = Map.union there (Map.fromList [((sampleNumber s, loop), buffer) | (buffer, (s, loop)) <- new])
   pure (now, now)
   where
     inTens [] = []
@@ -210,8 +215,11 @@ load server samples = modifyMVar (serverBuffers server) $ \there -> do
 -- | Start a server, with instruments from a soundfont or else from the usual one,
 -- and stop it in the end. What was played may ring out first, unless it was
 -- interrupted.
-withSuperCollider :: Maybe FilePath -> (Synth -> IO a) -> IO a
-withSuperCollider wanted act = do
+--
+-- It asks for blocks of so many samples. Large ones keep the sound whole when there is
+-- much to do, and small ones answer a key sooner. Notes of a piece are on time with either.
+withSuperCollider :: Int -> Maybe FilePath -> (Synth -> IO a) -> IO a
+withSuperCollider block wanted act = do
   font <- findSoundFont (maybe usualSoundFonts pure wanted)
   bracket (socket AF_INET Datagram defaultProtocol) close $ \sock -> do
     bind sock (SockAddrInet 0 local)
@@ -219,7 +227,7 @@ withSuperCollider wanted act = do
     connect sock (SockAddrInet port local)
     tmp <- getTemporaryDirectory
     bracket (openTempFile tmp "haskell-music-scsynth.log") (\(path, h) -> hClose h >> removeFile path) $ \(logPath, logFile) ->
-      bracket (launch port logFile) terminate $ \process -> do
+      bracket (launch block port logFile) terminate $ \process -> do
         let complain why = do
               said <- readFile logPath
               ioError (userError (why <> "\n" <> unlines (lastOf 15 (lines said))))
@@ -282,16 +290,15 @@ listenFor sock wanted = do
   unless (maybe False wanted said) (listenFor sock wanted)
 
 -- | Away from our terminal, so that Ctrl-C reaches only us and the music can fade.
-launch :: PortNumber -> Handle -> IO ProcessHandle
-launch port logFile = do
+launch :: Int -> PortNumber -> Handle -> IO ProcessHandle
+launch block port logFile = do
   environment <- getEnvironment
   viaPipeWire <- usesPipeWire
   let args =
         [ "-u", show port, "-B", "127.0.0.1", "-i", "0", "-o", "2", "-H", clientName port
         , "-b", "4096", "-n", "8192", "-m", "65536", "-D", "0", "-R", "0" ]
       (command, args') = if viaPipeWire then ("pw-jack", "scsynth" : args) else ("scsynth", args)
-      -- About 5 ms, unless told otherwise
-      settings = [("PIPEWIRE_LATENCY", "256/48000") | Nothing <- [lookup "PIPEWIRE_LATENCY" environment]]
+      settings = [("PIPEWIRE_LATENCY", show block <> "/48000") | Nothing <- [lookup "PIPEWIRE_LATENCY" environment]]
   started <- try $ createProcess (proc command args')
     { std_in = NoStream, std_out = UseHandle logFile, std_err = UseHandle logFile
     , env = Just (settings <> environment), create_group = True }

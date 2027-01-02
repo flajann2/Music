@@ -6,6 +6,10 @@
   MIDI soundfont. =play= starts it and stops it again, so there is nothing to start first.
   Notes are sent ahead with their times and are placed to the sample. =--midi= or =--port=
   play over MIDI as before, and =render --midi= uses FluidSynth.
+- Blocks of 2048 samples for =play= and 512 for =deck= (=cfgBlock=), and notes leave when their recording
+  is over. =wormhole= popped with 256, and with hundreds of silent drum strokes at its peak.
+- Long notes loop without a click. Their recordings are prepared for it, so those in
+  =~/.cache/haskell-music= from before are no longer used and can go.
 - =Music.Synth=: what the player needs from a synth, for whoever wants to write another.
   =Music.SuperCollider= and =Music.MIDI.Synth= are the two there are. =Music.OSC= and
   =Music.SoundFont= came with them.

@@ -12,6 +12,7 @@ module Music.SoundFont
     -- * Instruments
   , Zone
   , zoneSample
+  , zoneLoop
   , instrument
   , zonesFor
   , Tone (..)
@@ -217,6 +218,17 @@ zonesFor velocity = filter (\z -> velocity `within` zoneVelocities z)
 within :: Int -> (Int, Int) -> Bool
 within x (a, b) = x >= a && x <= b
 
+-- | The part of its recording that a zone repeats for as long as a note lasts.
+zoneLoop :: Zone -> Maybe (Int, Int)
+zoneLoop zone
+  | odd (value 54) && from >= 0 && to > from && to <= sampleLength s = Just (from, to)
+  | otherwise = Nothing
+  where
+    s = zoneSample zone
+    value k = IntMap.findWithDefault 0 k (zoneValues zone)
+    from = fst (sampleLoop s) + value 2 + 32768 * value 45
+    to = snd (sampleLoop s) + value 3 + 32768 * value 50
+
 -- | What a zone does for a note, if the note is one of its own. The pitch may
 -- lie between two keys.
 tone :: Int -> Double -> Zone -> Maybe Tone
@@ -225,9 +237,7 @@ tone velocity pitch zone
       { toneSample = s
       , toneRate = fromIntegral (sampleRate s) * 2 ** (cents / 1200)
       , toneFrom = offset 0 4
-      , toneLoop =
-          let loop = (fst (sampleLoop s) + offset 2 45, snd (sampleLoop s) + offset 3 50)
-           in if odd (value 54) && snd loop > fst loop && fst loop >= 0 then Just loop else Nothing
+      , toneLoop = zoneLoop zone
       , toneAmp =
           -- Louder by the square of the velocity. A soundfont's attenuation
           -- counts for less than it says, as on the hardware they were made for.
@@ -270,11 +280,20 @@ tone velocity pitch zone
 
 -- | Write recordings to files of their own, as WAV, for a synth that reads
 -- those. Some silence follows at the end.
-writeSample :: SoundFont -> Sample -> FilePath -> IO ()
-writeSample font s path = do
-  waves <- withBinaryFile (soundFontPath font) ReadMode $ \h -> do
+--
+-- One with a loop goes on with the loop once more after the end of it, and then with the
+-- beginning of that. So a synth that repeats the second time round has the right samples
+-- on either side of the seam to draw its curves through.
+writeSample :: SoundFont -> Sample -> Maybe (Int, Int) -> FilePath -> IO ()
+writeSample font s loop path = do
+  recorded <- withBinaryFile (soundFontPath font) ReadMode $ \h -> do
     hSeek h AbsoluteSeek (fontWaves font + 2 * fromIntegral (sampleStart s))
     BS.hGet h (2 * sampleLength s)
+  let waves = case loop of
+        Nothing -> recorded
+        Just (from, to) ->
+          let again = BS.drop (2 * from) (BS.take (2 * to) recorded)
+           in BS.take (2 * to) recorded <> again <> BS.take 64 (mconcat (replicate 32 (BS.take 64 again)))
   withBinaryFile path WriteMode $ \h -> B.hPutBuilder h (header (BS.length waves + silence) <> B.byteString waves <> B.byteString (BS.replicate silence 0))
   where
     silence = 128

@@ -152,6 +152,9 @@ data PlayConfig = PlayConfig
   , cfgSoundfont :: Maybe FilePath
   -- ^ Where SuperCollider takes its instruments from. 'Nothing' looks for
   -- one in the usual place.
+  , cfgBlock :: Int
+  -- ^ How many samples SuperCollider works out at a time. More are safer, and fewer
+  -- are quicker to answer a key.
   , cfgTempo :: Double
   -- ^ Quarter notes per minute.
   , cfgPort :: Maybe String
@@ -173,6 +176,7 @@ defaultConfig =
   PlayConfig
     { cfgSynth = SuperCollider
     , cfgSoundfont = Nothing
+    , cfgBlock = 2048
     , cfgTempo = 120
     , cfgPort = Nothing
     , cfgVelocity = 90
@@ -243,7 +247,7 @@ playWith cfg music = withSynth cfg $ \synth -> playOn synth cfg music
 -- | The synth a configuration asks for.
 withSynth :: PlayConfig -> (Synth -> IO a) -> IO a
 withSynth cfg = case cfgSynth cfg of
-  SuperCollider -> withSuperCollider (cfgSoundfont cfg)
+  SuperCollider -> withSuperCollider (cfgBlock cfg) (cfgSoundfont cfg)
   Midi -> withMidi (cfgPort cfg)
 
 -- | Play on a synth that is there already.

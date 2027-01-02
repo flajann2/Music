@@ -291,6 +291,11 @@ main = do
       check "SuperCollider: silent until the note is due, to the sample" (True, True) $
         (maximum (fmap abs (part' 0 47990)) < 100, maximum (fmap abs (part' 48000 48200)) > 100000)
       check "SuperCollider: it is in tune, all through the loop" True (abs (rises (part' 52800 91200) - 351) <= 1)
+      -- No two samples further apart than the steepest part of the wave
+      let held' = part' 48100 91200
+          steepest = 2 * pi * 438.7 / 48000 * fromIntegral (maximum held') :: Double
+      check "SuperCollider: no click as the loop begins, or ever after" True $
+        fromIntegral (maximum (zipWith (\a b -> abs (a - b)) held' (drop 1 held'))) < 1.03 * steepest
       check "SuperCollider: and it ends" True (maximum (fmap abs (part' 120000 130000)) < 1000)
       mapM_ removeFile [floats, pcm]
   removeFile sf2
