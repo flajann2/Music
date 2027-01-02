@@ -1,12 +1,14 @@
 {-# LANGUAGE DataKinds                 #-}
 {-# LANGUAGE ExistentialQuantification #-}
 
--- | Playing music in real time over MIDI.
+-- | Playing music in real time.
 module Music.Play
   ( -- * Playing
     play
   , playWith
+  , playOn
   , PlayConfig (..)
+  , SynthChoice (..)
   , defaultConfig
   , configFor
   , printNotes
@@ -14,6 +16,9 @@ module Music.Play
   , Action (..)
   , channels
   , programsFor
+  , withSynth
+  , setupFor
+  , perform
 
     -- * What can be played
   , Playable (..)
@@ -28,12 +33,8 @@ module Music.Play
   ) where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (finally)
+import Control.Exception (onException)
 import Control.Monad (forM_, unless, when)
-import Data.Char (toLower)
-import Data.IORef
-import Data.List (isInfixOf, sortOn)
-import qualified Data.Map.Strict as Map
 import Data.Ratio (denominator, numerator)
 import qualified Data.Set as Set
 import GHC.Clock (getMonotonicTime)
@@ -41,9 +42,12 @@ import Music.Dynamics
 import Music.FRP
 import Music.Horizontal
 import Music.Internal.Nat
-import Music.MIDI.ALSA
+import Music.MIDI.ALSA (MidiPort (..))
+import Music.MIDI.Synth
 import Music.Pitch
 import Music.Span
+import Music.SuperCollider (withSuperCollider)
+import Music.Synth
 import Music.Vertical
 import Text.Printf (printf)
 
@@ -86,8 +90,8 @@ data Sounding = Sounding
   deriving (Eq, Show)
 
 -- | Music that can be played: a list of voices, each a time-ordered
--- (possibly infinite) stream of soundings. Each voice gets its own MIDI
--- channel.
+-- (possibly infinite) stream of soundings. Each voice has its own
+-- instrument and loudness.
 class Playable a where
   toVoices :: a -> [[Sounding]]
 
@@ -137,15 +141,25 @@ data Piece = forall a. Playable a => Piece
 ------------------------------------------------------------------------------
 -- Configuration
 
+-- | What makes the sound.
+data SynthChoice
+  = SuperCollider
+  | Midi -- ^ Whatever listens at 'cfgPort'
+  deriving (Eq, Show)
+
 data PlayConfig = PlayConfig
-  { cfgTempo :: Double
+  { cfgSynth :: SynthChoice
+  , cfgSoundfont :: Maybe FilePath
+  -- ^ Where SuperCollider takes its instruments from. 'Nothing' looks for
+  -- one in the usual place.
+  , cfgTempo :: Double
   -- ^ Quarter notes per minute.
   , cfgPort :: Maybe String
-  -- ^ Where to send MIDI: @"client:port"@ or part of a port's name
+  -- ^ Where to send MIDI, for 'Midi': @"client:port"@ or part of a port's name
   -- (case-insensitive). 'Nothing' picks a synth automatically.
   , cfgVelocity :: Int
   , cfgReverb :: Int
-  -- ^ Reverb send (MIDI controller 91) on every channel, 0–127.
+  -- ^ How much goes to the reverb (MIDI controller 91), 0–127.
   , cfgPrograms :: [Int]
   -- ^ General MIDI program per voice.
   , cfgUntil :: Maybe Time
@@ -157,7 +171,9 @@ data PlayConfig = PlayConfig
 defaultConfig :: PlayConfig
 defaultConfig =
   PlayConfig
-    { cfgTempo = 120
+    { cfgSynth = SuperCollider
+    , cfgSoundfont = Nothing
+    , cfgTempo = 120
     , cfgPort = Nothing
     , cfgVelocity = 90
     , cfgReverb = 40
@@ -181,27 +197,23 @@ configFor p =
 play :: Playable a => a -> IO ()
 play = playWith defaultConfig
 
--- | Channels for voices: 0–15, skipping 9 (General MIDI drums).
-channels :: [Int]
-channels = cycle ([0 .. 8] <> [10 .. 15])
-
--- | Something to do at a moment on a channel.
+-- | Something for a voice to do at a moment.
 data Action
   = Start Sounding
-  | Control Int Int -- ^ controller number, value
+  | Level Double -- ^ Loudness from now on, from 0 to 1
 
 -- | How often loudness curves are sampled, in whole notes.
 expressionStep :: Time
 expressionStep = 1 / 64
 
--- | Every note-on and controller change, merged across voices in time
--- order. Controller changes come first at equal times, so a note starts
--- at the right loudness.
+-- | Every note and change of loudness with the number of its voice, from 0,
+-- merged in time order. Loudness comes first at equal times, so a note
+-- starts as loud as it should be.
 schedule :: Playable a => PlayConfig -> a -> [(Time, Int, Action)]
 schedule cfg music =
   limit . mergeAll $
-    [ merge (controls ch e) [(soundOnset s, ch, Start s) | s <- v]
-    | (ch, v, e) <- zip3 channels (toVoices music) (toExpressions music <> repeat Nothing)
+    [ merge (levels i e) [(soundOnset s, i, Start s) | s <- v]
+    | (i, v, e) <- zip3 [0 ..] (toVoices music) (toExpressions music <> repeat Nothing)
     ]
   where
     limit = maybe id (\t -> takeWhile (\(t', _, _) -> t' < t)) (cfgUntil cfg)
@@ -212,93 +224,82 @@ schedule cfg music =
       | tx <= ty = x : merge xs ya
       | otherwise = y : merge xa ys
 
-    -- Expression (CC 11) samples, sent only when the value changes.
-    controls _ Nothing = []
-    controls ch (Just e) =
-      dedupe Nothing
-        [ (t, ch, Control 11 (round (127 * sampleEnvelope e t)))
-        | t <- takeWhile (<= envelopeEnd e) (iterate (+ expressionStep) 0)
-        ]
+    -- Samples of the curve, left out where MIDI could not tell them apart.
+    levels _ Nothing = []
+    levels i (Just e) =
+      dedupe (-1)
+        [(t, i, sampleEnvelope e t) | t <- takeWhile (<= envelopeEnd e) (iterate (+ expressionStep) 0)]
+    dedupe :: Int -> [(Time, Int, Double)] -> [(Time, Int, Action)]
     dedupe _ [] = []
-    dedupe prev (x@(_, _, Control _ v) : xs)
-      | Just v == prev = dedupe prev xs
-      | otherwise = x : dedupe (Just v) xs
-    dedupe prev (x : xs) = x : dedupe prev xs
+    dedupe before ((t, i, x) : more)
+      | step == before = dedupe before more
+      | otherwise = (t, i, Level x) : dedupe step more
+      where step = round (127 * x)
 
--- | Play in real time. Ctrl-C stops cleanly (all notes off).
+-- | Play in real time. Ctrl-C stops cleanly.
 playWith :: Playable a => PlayConfig -> a -> IO ()
-playWith cfg music = withOutput "haskell-music" $ \out -> do
-  ports <- listPorts out
-  port <- either (ioError . userError) pure (choosePort (cfgPort cfg) ports)
-  connectTo out port
-  printf "Playing on %d:%d (%s / %s) at %.0f bpm. Ctrl-C to stop.\n"
-    (portClient port) (portNumber port) (portClientName port) (portName port) (cfgTempo cfg)
+playWith cfg music = withSynth cfg $ \synth -> playOn synth cfg music
 
-  let nVoices = length (toVoices music)
-      used = take nVoices channels
-      programs = programsFor cfg nVoices
-  forM_ (zip used programs) $ \(ch, prog) -> do
-    sendShort out (0xC0 + ch) prog 0
-    sendShort out (0xB0 + ch) 11 127 -- expression full until a swell says otherwise
-    sendShort out (0xB0 + ch) 91 (max 0 (min 127 (cfgReverb cfg)))
+-- | The synth a configuration asks for.
+withSynth :: PlayConfig -> (Synth -> IO a) -> IO a
+withSynth cfg = case cfgSynth cfg of
+  SuperCollider -> withSuperCollider (cfgSoundfont cfg)
+  Midi -> withMidi (cfgPort cfg)
 
-  -- (channel, pitch) -> how many overlapping notes are holding it down.
-  active <- newIORef (Map.empty :: Map.Map (Int, Int) Int)
-  start <- getMonotonicTime
-  let secondsPerWhole = 240 / cfgTempo cfg
-      clock t = start + fromRational t * secondsPerWhole
-      waitFor t = do
-        dt <- subtract (clock t) <$> getMonotonicTime
+-- | Play on a synth that is there already.
+playOn :: Playable a => Synth -> PlayConfig -> a -> IO ()
+playOn synth cfg music = do
+  part <- synthPiece synth (setupFor cfg music)
+  printf "Playing on %s at %.0f bpm. Ctrl-C to stop.\n" (synthName synth) (cfgTempo cfg)
+  begun <- getMonotonicTime
+  let waitFor t = do
+        dt <- subtract (t - synthAhead synth) <$> getMonotonicTime
         when (dt < 0) $ threadDelay (ceiling (negate dt * 1e6))
+  flip onException (partStop part) $ do
+    -- The first note needs its warning too.
+    end <- perform waitFor (begun + 2 * synthAhead synth) cfg music part
+    waitFor (end + synthAhead synth)
+    partFinish part end
 
-      noteOn ch p = do
-        held <- Map.findWithDefault 0 (ch, p) <$> readIORef active
-        when (held > 0) $ sendShort out (0x80 + ch) p 0 -- re-strike
-        sendShort out (0x90 + ch) p (cfgVelocity cfg)
-        modifyIORef' active (Map.insertWith (+) (ch, p) 1)
+setupFor :: Playable a => PlayConfig -> a -> Setup
+setupFor cfg music =
+  Setup
+    { setupPrograms = programsFor cfg (length (toVoices music))
+    , setupVelocity = cfgVelocity cfg
+    , setupReverb = cfgReverb cfg
+    }
 
-      noteOff ch p = do
-        held <- Map.findWithDefault 0 (ch, p) <$> readIORef active
-        if held <= 1
-          then do
-            sendShort out (0x80 + ch) p 0
-            modifyIORef' active (Map.delete (ch, p))
-          else modifyIORef' active (Map.insert (ch, p) (held - 1))
+-- | Send all of it, in order, waiting before each thing as told to. Gives back
+-- when the last of it ends.
+perform :: Playable a => (Seconds -> IO ()) -> Seconds -> PlayConfig -> a -> Part -> IO Seconds
+perform waitFor start cfg music part = loop 0 start Set.empty (schedule cfg music)
+  where
+    clock t = start + fromRational t * 240 / cfgTempo cfg
 
-      -- Pending note-offs, keyed by (time, sequence number) so equal
-      -- times stay distinct.
-      loop :: Int -> Set.Set (Time, Int, Int, Int) -> [(Time, Int, Action)] -> IO ()
-      loop n offs ons = case Set.minView offs of
-        -- Note-offs go first when due, so a repeated pitch is re-struck.
-        Just ((toff, _, ch, p), offs')
-          | all (\(ton, _, _) -> toff <= ton) (take 1 ons) -> do
-              waitFor toff
-              noteOff ch p
-              loop n offs' ons
-        _ -> case ons of
-          [] -> pure ()
-          (tc, ch, Control cc v) : later -> do
-            waitFor tc
-            sendShort out (0xB0 + ch) cc v
-            loop n offs later
-          (ton, ch, Start s) : later -> do
-            waitFor ton
-            let ps = filter (\p -> p >= 0 && p <= 127) (soundPitches s)
-            mapM_ (noteOn ch) ps
-            let offs' =
-                  foldr Set.insert offs
-                    [(ton + soundDuration s, n + i, ch, p) | (i, p) <- zip [0 ..] ps]
-            loop (n + length ps) offs' later
-
-      allOff = do
-        held <- Map.keys <$> readIORef active
-        forM_ held $ \(ch, p) -> sendShort out (0x80 + ch) p 0
-        forM_ used $ \ch -> do
-          sendShort out (0xB0 + ch) 123 0 -- all notes off
-          sendShort out (0xB0 + ch) 64 0 -- sustain pedal up
-          sendShort out (0xB0 + ch) 11 127 -- expression back to full
-
-  loop 0 Set.empty (schedule cfg music) `finally` allOff
+    -- Pending note-offs, keyed by (time, sequence number) so equal times
+    -- stay distinct.
+    loop :: Int -> Seconds -> Set.Set (Time, Int, Int, Int) -> [(Time, Int, Action)] -> IO Seconds
+    loop n end offs ons = case Set.minView offs of
+      -- Note-offs go first when due, so a repeated pitch is re-struck.
+      Just ((toff, _, v, p), offs')
+        | all (\(ton, _, _) -> toff <= ton) (take 1 ons) -> do
+            waitFor (clock toff)
+            partOff part (clock toff) v (fromIntegral p)
+            loop n (max end (clock toff)) offs' ons
+      _ -> case ons of
+        [] -> pure end
+        (tc, v, Level x) : later -> do
+          waitFor (clock tc)
+          partLevel part (clock tc) v x
+          loop n end offs later
+        (ton, v, Start s) : later -> do
+          waitFor (clock ton)
+          let ps = filter (\p -> p >= 0 && p <= 127) (soundPitches s)
+          forM_ ps $ partOn part (clock ton) v . fromIntegral
+          let offs' =
+                foldr Set.insert offs
+                  [(ton + soundDuration s, n + i, v, p) | (i, p) <- zip [0 ..] ps]
+          loop (n + length ps) end offs' later
 
 -- | The General MIDI program for each of @n@ voices; voices beyond the
 -- configured list reuse its last entry (or piano).
@@ -307,64 +308,15 @@ programsFor cfg n = take n (ps <> repeat (foldl (\_ p -> p) 0 ps))
   where
     ps = cfgPrograms cfg
 
--- | Pick the port to play on.
-choosePort :: Maybe String -> [MidiPort] -> Either String MidiPort
-choosePort want ports = case want of
-  Just spec
-    | (c, ':' : n) <- break (== ':') spec
-    , [(c', "")] <- reads c
-    , [(n', "")] <- reads n ->
-        case filter (\p -> portClient p == c' && portNumber p == n') ports of
-          p : _ -> Right p
-          [] -> Left ("No MIDI port " <> spec <> ".\n" <> portHelp ports)
-    | otherwise -> case filter (matches spec) ports of
-        p : _ -> Right p
-        [] -> Left ("No MIDI port matching " <> show spec <> ".\n" <> portHelp ports)
-  Nothing ->
-    case sortOn rank (filter (not . isThrough) ports) of
-      p : _ -> Right p
-      [] -> Left ("No synthesizer found.\n" <> portHelp ports)
-  where
-    lower = fmap toLower
-    matches spec p = lower spec `isInfixOf` lower (portClientName p <> " " <> portName p)
-    isThrough p = "through" `isInfixOf` lower (portClientName p <> portName p)
-    rank p =
-      length
-        ( takeWhile
-            (\k -> not (k `isInfixOf` lower (portClientName p <> " " <> portName p)))
-            ["fluid", "timidity", "synth", "midi"]
-        )
-
-portHelp :: [MidiPort] -> String
-portHelp ports =
-  unlines $
-    [ "Start a synth first, for example:"
-    , "  fluidsynth -a pipewire -m alsa_seq -is /usr/share/soundfonts/FluidR3_GM.sf2"
-    , "or pick a port with --port. Available ports:"
-    ]
-      <> (if null ports then ["  (none)"] else fmap describePort ports)
-
-describePort :: MidiPort -> String
-describePort p =
-  printf "  %3d:%-2d  %-28s %s" (portClient p) (portNumber p) (portClientName p) (portName p)
-
--- | Print every port that accepts MIDI.
-showPorts :: IO ()
-showPorts = withOutput "haskell-music-ports" $ \out -> do
-  ports <- listPorts out
-  if null ports
-    then putStrLn "No MIDI ports found. Is a synth running?"
-    else mapM_ (putStrLn . describePort) ports
-
--- | Print the notes instead of playing them (no MIDI needed). Stops after
+-- | Print the notes instead of playing them (no synth needed). Stops after
 -- 'cfgUntil', or after 400 notes for pieces that never end.
 printNotes :: Playable a => PlayConfig -> a -> IO ()
 printNotes cfg music = do
-  let ns = [(t, ch, s) | (t, ch, Start s) <- schedule cfg music]
+  let ns = [(t, v, s) | (t, v, Start s) <- schedule cfg music]
       shown = maybe (take 400) (const id) (cfgUntil cfg) ns
-  forM_ shown $ \(t, ch, s) ->
-    printf "%9s  ch%-2d  %-8s  %s\n"
-      (showTime t) ch (showTime (soundDuration s))
+  forM_ shown $ \(t, v, s) ->
+    printf "%9s  voice %-2d  %-8s  %s\n"
+      (showTime t) v (showTime (soundDuration s))
       (unwords (fmap (noteName . fromMidi) (soundPitches s)))
   unless (null (drop (length shown) ns)) $
     putStrLn "... (truncated; use --until)"

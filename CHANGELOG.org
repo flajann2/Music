@@ -2,6 +2,15 @@
 
 * Not released yet
 
+- SuperCollider plays now, live and in =render=, with the instruments of the same General
+  MIDI soundfont. =play= starts it and stops it again, so there is nothing to start first.
+  Notes are sent ahead with their times and are placed to the sample. =--midi= or =--port=
+  play over MIDI as before, and =render --midi= uses FluidSynth.
+- =Music.Synth=: what the player needs from a synth, for whoever wants to write another.
+  =Music.SuperCollider= and =Music.MIDI.Synth= are the two there are. =Music.OSC= and
+  =Music.SoundFont= came with them.
+- =schedule= gives the number of a voice and its =Level=, not a MIDI channel and controller.
+  =RenderConfig= has lost its soundfonts: see =cfgSoundfont= and =--soundfont=.
 - =Music deck=: play from a Stream Deck, as a client of PowerDeck. It sends its own pages:
   the scores, and a keyboard whose notes sound for as long as they are held. They fit
   any size of deck, and an XL becomes a piano of two octaves. The synth and PowerDeck

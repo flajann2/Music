@@ -9,13 +9,14 @@ import qualified Ex.Wormhole
 import qualified Ex.Zarathustra
 import Control.Concurrent (myThreadId, throwTo)
 import Control.Exception (AsyncException (UserInterrupt))
+import Control.Monad (forM_)
 import Music
 import Music.Deck
 import Music.Render
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (BufferMode (LineBuffering), hPutStrLn, hSetBuffering, stderr, stdout)
-import System.Posix.Signals (Handler (Catch), installHandler, sigTERM)
+import System.Posix.Signals (Handler (Catch), installHandler, sigHUP, sigTERM)
 import Text.Read (readMaybe)
 
 pieces :: [Piece]
@@ -35,30 +36,35 @@ usage =
     [ "Usage:"
     , "  Music list                        list the pieces"
     , "  Music ports                       list MIDI ports you can play to"
-    , "  Music play  PIECE [OPTIONS]       play in real time over ALSA MIDI"
+    , "  Music play  PIECE [OPTIONS]       play in real time"
     , "  Music print PIECE [OPTIONS]       print the notes instead"
     , "  Music render PIECE [OPTIONS]      write PIECE.mid and a normalised PIECE.wav"
     , "  Music deck [DECK OPTIONS]         play from a Stream Deck, through PowerDeck"
     , ""
     , "Options:"
     , "  --bpm N        tempo in quarter notes per minute"
-    , "  --port P       \"client:port\" or part of a port name (e.g. fluid)"
+    , "  --soundfont F  .sf2 to take instruments from (default SGM, else FluidR3)"
+    , "  --midi         play over MIDI, or render with FluidSynth, not with SuperCollider"
+    , "  --port P       the same, to \"client:port\" or part of a port name (e.g. fluid)"
     , "  --until T      stop at T whole notes (e.g. 8 or 33/4)"
     , "  --velocity V   MIDI velocity, 1-127"
     , "  --reverb R     reverb amount, 0-127"
     , ""
     , "Render options:"
     , "  --out FILE         WAV file to write (default PIECE.wav)"
-    , "  --soundfont FILE   .sf2 to render with (default SGM, else FluidR3)"
     , "  --midi-only        only write the .mid file"
     , ""
     , "Deck options:"
     , "  --program N    General MIDI instrument for the notes, 0-127 (default 0, piano)"
-    , "  --port P       as above"
+    , "  --soundfont F, --midi and --port P as above"
     ]
 
 main :: IO ()
 main = do
+  -- Stopped by systemd or @kill@, or with its terminal closed, it should fall silent
+  -- just as after Ctrl-C.
+  me <- myThreadId
+  forM_ [sigTERM, sigHUP] $ \s -> installHandler s (Catch (throwTo me UserInterrupt)) Nothing
   args <- getArgs
   case args of
     ["list"] -> mapM_ describe pieces
@@ -68,16 +74,14 @@ main = do
     "print" : name : opts -> withPiece name opts printNotes
     "render" : name : opts -> do
       let (out, opts1) = takeOpt "--out" opts
-          (sf, opts2) = takeOpt "--soundfont" opts1
-          midiOnly = "--midi-only" `elem` opts2
-          rest' = filter (/= "--midi-only") opts2
+          midiOnly = "--midi-only" `elem` opts1
+          rest' = filter (/= "--midi-only") opts1
       withPiece name rest' $ \cfg music -> do
         let midiPath = name <> ".mid"
             wavPath = maybe (name <> ".wav") id out
-            rc = maybe defaultRender (\f -> defaultRender {renderSoundfonts = [f]}) sf
         if midiOnly
           then writeMidiFile cfg midiPath music >> putStrLn ("Wrote " <> midiPath)
-          else renderPiece rc cfg midiPath wavPath music
+          else renderPiece defaultRender cfg midiPath wavPath music
     _ -> putStr usage
   where
     describe p = putStrLn (pad 14 (pieceName p) <> pieceDescription p)
@@ -92,17 +96,16 @@ withPiece name opts run =
         Left err -> die' (err <> "\n" <> usage)
     [] -> die' ("Unknown piece " <> show name <> ". Try: Music list")
 
--- | Stopped by systemd or @kill@, it should fall silent just as after Ctrl-C.
 deck :: DeckConfig -> IO ()
 deck cfg = do
   hSetBuffering stdout LineBuffering
-  me <- myThreadId
-  _ <- installHandler sigTERM (Catch (throwTo me UserInterrupt)) Nothing
   runDeck cfg pieces
 
 deckOpts :: [String] -> DeckConfig -> Either String DeckConfig
 deckOpts [] cfg = Right cfg
-deckOpts ("--port" : v : more) cfg = deckOpts more cfg {deckPort = Just v}
+deckOpts ("--port" : v : more) cfg = deckOpts more cfg {deckSynth = Midi, deckPort = Just v}
+deckOpts ("--midi" : more) cfg = deckOpts more cfg {deckSynth = Midi}
+deckOpts ("--soundfont" : v : more) cfg = deckOpts more cfg {deckSoundfont = Just v}
 deckOpts ("--program" : v : more) cfg = do
   n <- readArg "--program" v
   deckOpts more cfg {deckProgram = max 0 (min 127 n)}
@@ -113,7 +116,9 @@ parseOpts [] cfg = Right cfg
 parseOpts ("--bpm" : v : more) cfg = do
   bpm <- readArg "--bpm" v
   parseOpts more cfg {cfgTempo = bpm}
-parseOpts ("--port" : v : more) cfg = parseOpts more cfg {cfgPort = Just v}
+parseOpts ("--port" : v : more) cfg = parseOpts more cfg {cfgSynth = Midi, cfgPort = Just v}
+parseOpts ("--midi" : more) cfg = parseOpts more cfg {cfgSynth = Midi}
+parseOpts ("--soundfont" : v : more) cfg = parseOpts more cfg {cfgSoundfont = Just v}
 parseOpts ("--until" : v : more) cfg = do
   t <- readTime v
   parseOpts more cfg {cfgUntil = Just t}

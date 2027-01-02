@@ -33,13 +33,14 @@ import qualified Data.Set as Set
 import Data.Text (Text)
 import qualified Data.Text as T
 import Data.Text.Encoding (encodeUtf8)
+import GHC.Clock (getMonotonicTime)
 import System.IO
 import Text.Read (readMaybe)
 
 import Music.Deck.Client
-import Music.MIDI.ALSA
 import Music.Pitch
 import Music.Play
+import Music.Synth
 
 ------------------------------------------------------------------------------
 -- What the keys do
@@ -172,8 +173,10 @@ pictures = [Picture name (drawing shapes) | (name, shapes) <-
 -- Running
 
 data DeckConfig = DeckConfig
-  { deckPort :: Maybe String
-  -- ^ As 'cfgPort'.
+  { deckSynth :: SynthChoice
+  , deckSoundfont :: Maybe FilePath
+  , deckPort :: Maybe String
+  -- ^ All three as in 'PlayConfig'.
   , deckProgram :: Int
   -- ^ General MIDI program for the notes.
   , deckVelocity :: Int
@@ -181,19 +184,13 @@ data DeckConfig = DeckConfig
   deriving (Show)
 
 defaultDeck :: DeckConfig
-defaultDeck = DeckConfig {deckPort = Nothing, deckProgram = 0, deckVelocity = 100}
-
--- | The channel for held notes. Pieces take channels from the bottom, so most
--- leave this one free. One with 15 voices does not: see 'playingProgram'.
-noteChannel :: Int
-noteChannel = 15
+defaultDeck = DeckConfig {deckSynth = SuperCollider, deckSoundfont = Nothing, deckPort = Nothing, deckProgram = 0, deckVelocity = 100}
 
 -- | A piece under way.
 data Playing = Playing
   { playingPiece :: String
   , playingStop :: IO ()        -- ^ Returns once it is silent
   , playingOver :: MVar ()
-  , playingProgram :: Maybe Int -- ^ Its instrument on 'noteChannel', if it uses that
   }
 
 -- | Follows the deck until stopped. Then everything falls silent.
@@ -201,15 +198,14 @@ runDeck :: DeckConfig -> [Piece] -> IO ()
 runDeck cfg pieces = do
   -- So that a busy piece does not hold up the keys.
   setNumCapabilities . max 2 =<< getNumCapabilities
-  withOutput "haskell-music-deck" $ \out -> do
-    port <- either (ioError . userError) pure . choosePort (deckPort cfg) =<< listPorts out
-    connectTo out port
-    synth <- newIORef port
+  withSynth (defaultConfig {cfgSynth = deckSynth cfg, cfgSoundfont = deckSoundfont cfg, cfgPort = deckPort cfg}) $ \synth -> do
+    keys <- synthKeys synth Setup {setupPrograms = [deckProgram cfg], setupVelocity = deckVelocity cfg, setupReverb = cfgReverb defaultConfig}
+    putStrLn ("Playing on " <> synthName synth <> ".")
     putStrLn "Waiting for PowerDeck. Ctrl-C to stop."
-    follow cfg pieces out synth
+    follow pieces synth keys
 
-follow :: DeckConfig -> [Piece] -> Output -> IORef MidiPort -> IO ()
-follow cfg pieces out synth = do
+follow :: [Piece] -> Synth -> Part -> IO ()
+follow pieces synth keys = do
   held <- newIORef Set.empty
   playing <- newIORef Nothing
   octave <- newIORef 4
@@ -250,23 +246,17 @@ follow cfg pieces out synth = do
         ds <- readIORef decks
         forM_ (pieceKeys pieces ds name) $ \(deck, sheet, k) -> showFace powerdeck deck sheet k (if on then 2 else 1)
 
-      -- An instrument counts for the notes that start after it is chosen. So
-      -- one channel can serve both us and a piece, if we put its own back.
-      sound p = do
-        theirs <- (>>= playingProgram) <$> readIORef playing
-        let choose n = sendShort out (0xC0 + noteChannel) n 0
-        choose (deckProgram cfg)
-        sendShort out (0x90 + noteChannel) p (deckVelocity cfg)
-        mapM_ choose theirs
+      sound p = getMonotonicTime >>= \now -> partOn keys now 0 (fromIntegral p)
       noteOn p = do
         -- First the note, and only then whether anyone was listening.
         sound p
         modifyIORef' held (Set.insert p)
-        again <- reconnect (deckPort cfg) out synth
+        again <- synthRefresh synth
         when again (sound p)
         putStrLn ("  " <> noteName (fromMidi p))
       noteOff p = do
-        sendShort out (0x80 + noteChannel) p 0
+        now <- getMonotonicTime
+        partOff keys now 0 (fromIntegral p)
         modifyIORef' held (Set.delete p)
 
       toggle powerdeck name = do
@@ -275,7 +265,7 @@ follow cfg pieces out synth = do
         unless (fmap playingPiece before == Just name) $
           forM_ (take 1 (filter ((== name) . pieceName) pieces)) $ \piece -> do
             putStrLn ("> " <> name)
-            new <- start (deckPort cfg) piece (writeChan events Nothing)
+            new <- start synth piece (writeChan events Nothing)
             writeIORef playing (Just new)
             light powerdeck name True
 
@@ -295,29 +285,11 @@ follow cfg pieces out synth = do
   withClient "haskell-music" pages (writeChan events . Just) (\powerdeck ->
     forever (readChan events >>= maybe (notice powerdeck) (dealWith powerdeck))) `finally` quiet
 
--- | A synth that restarts forgets who was connected to it, and may come back
--- under another number. Pieces connect afresh each time, but the notes share
--- one connection, so this renews it. Says whether it had to: it does nothing when
--- that still stands.
-reconnect :: Maybe String -> Output -> IORef MidiPort -> IO Bool
-reconnect want out synth = do
-  ports <- listPorts out
-  before <- readIORef synth
-  let still = filter (== before) ports
-  case still of
-    -- Refused if it still stands.
-    port : _ -> either (\e -> const False (e :: IOException)) (const True) <$> try (connectTo out port)
-    [] -> case choosePort want ports of
-      Left why -> False <$ hPutStrLn stderr why
-      Right port -> try (connectTo out port) >>= \case
-        Left e -> False <$ hPutStrLn stderr (displayException (e :: IOException))
-        Right () -> True <$ writeIORef synth port
-
 -- | Plays a piece alongside, and says when it is over.
-start :: Maybe String -> Piece -> IO () -> IO Playing
-start port piece@Piece {pieceMusic = music} done = do
+start :: Synth -> Piece -> IO () -> IO Playing
+start synth piece@Piece {pieceMusic = music} done = do
   over <- newEmptyMVar
-  thread <- forkFinally (playWith (configFor piece) {cfgPort = port} music) $ \end -> do
+  thread <- forkFinally (synthRefresh synth >> playOn synth (configFor piece) music) $ \end -> do
     case end of
       Left e | Just ThreadKilled <- fromException e -> pure ()
              | otherwise -> hPutStrLn stderr (pieceName piece <> ": " <> displayException e)
@@ -328,7 +300,4 @@ start port piece@Piece {pieceMusic = music} done = do
     { playingPiece = pieceName piece
     , playingStop = killThread thread >> readMVar over
     , playingOver = over
-    , playingProgram = lookup noteChannel (reverse (zip channels programs))
     }
-  where
-    programs = programsFor (configFor piece) (length (toVoices music))

@@ -9,6 +9,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef
+import Data.Maybe (mapMaybe)
 import qualified Ex.Chorale
 import qualified Ex.DyadExpansion
 import qualified Ex.Profundo
@@ -22,8 +23,12 @@ import Music
 import Music.Deck
 import Music.Deck.Client (Design (..))
 import Music.Deck.Message
+import Music.OSC
 import Music.Render (normalizeWav)
-import System.Directory (getTemporaryDirectory, removeFile)
+import Music.SoundFont
+import Music.SuperCollider (renderScore)
+import Music.Synth (Part (partFinish), synthPiece)
+import System.Directory (findExecutable, getTemporaryDirectory, removeFile)
 import System.Exit (exitFailure)
 
 main :: IO ()
@@ -169,9 +174,9 @@ main = do
   let sgVoices = toVoices Ex.StarGate.song
   check "stargate: twelve band voices plus three rumble voices" 15 (length sgVoices)
   check "stargate: every voice has a swell" 15 (length [() | Just _ <- toExpressions Ex.StarGate.song])
-  let ccs = [(t, ch, v) | (t, ch, Control 11 v) <- schedule defaultConfig Ex.StarGate.song]
-  check "stargate: expression starts silent on the organ (ch13) and peaks at 127" (Just 0, 127) $
-    (lookup 13 [(ch, v) | (_, ch, v) <- ccs], maximum [v | (_, 13, v) <- ccs])
+  let ccs = [(t, i, round (127 * x) :: Int) | (t, i, Level x) <- schedule defaultConfig Ex.StarGate.song]
+  check "stargate: expression starts silent on the organ and peaks at 127" (Just 0, 127) $
+    (lookup 12 [(ch, v) | (_, ch, v) <- ccs], maximum [v | (_, 12, v) <- ccs])
   check "stargate: expression values stay in MIDI range" True (all (\(_, _, v) -> v >= 0 && v <= 127) ccs)
   check "stargate: rumble sits below C2" True $
     all (< 37) (concatMap soundPitches (concat (drop 12 sgVoices)))
@@ -248,6 +253,48 @@ main = do
   check "normalize: 24-bit header" (1, 24) (BS.index out 20, BS.index out 34)
   mapM_ removeFile [floatIn, pcmOut]
 
+  -- SuperCollider -------------------------------------------------------
+  check "OSC: a message as in the specification" (BS.pack (bytes "/foo" <> [0, 0, 0, 0] <> bytes ",isf" <> [0, 0, 0, 0] <> [0, 0, 3, 0xE8] <> bytes "hello" <> [0, 0, 0] <> [0x3F, 0x9D, 0xF3, 0xB6])) $
+    BL.toStrict (encodeMessage (Message "/foo" [I 1000, S "hello", F 1.234]))
+  check "OSC: what is sent can be read" (Just (Message "/synced" [I (-7), S "abcd", F 0.5])) $
+    decodeMessage (BL.toStrict (encodeMessage (Message "/synced" [I (-7), S "abcd", F 0.5])))
+  check "OSC: time starts in 1900, in fractions of a second" (0x83AA7E8080000000, 16) $
+    (ntpTime 0.5, BL.length (encodeBundle 1 []))
+  let sf2 = tmp <> "/music-test.sf2"
+  BL.writeFile sf2 (B.toLazyByteString tinySoundFont)
+  font <- readSoundFont sf2
+  let heard velocity pitch' = mapMaybe (tone velocity pitch') (zonesFor velocity (instrument font 5))
+      about = fmap (\x -> round (x * 1000) :: Int)
+  check "soundfont: each key has its own zone" ([1], [1], []) (fmap (sampleNumber . toneSample) (heard 127 60), fmap (sampleNumber . toneSample) (heard 127 72), fmap (sampleNumber . toneSample) (heard 127 73))
+  check "soundfont: an octave up is twice as fast, and a quarter tone lies in between" [24000, 48000, 24703] $
+    fmap (round . toneRate) (concatMap (heard 127) [60, 72, 60.5])
+  check "soundfont: half the velocity is a quarter as loud" [1000, 254] (about (fmap toneAmp (heard 127 60 <> heard 64 60)))
+  check "soundfont: preset and instrument add up, and the loop is there" ([(-300)], [Just (0, 92)]) (about (fmap tonePan (heard 127 60)), fmap toneLoop (heard 127 60))
+  server <- findExecutable "scsynth"
+  case server of
+    Nothing -> putStrLn "--    no scsynth here, so nothing is played"
+    Just _ -> do
+      let floats = tmp <> "/music-test-sc.wav"
+          pcm = tmp <> "/music-test-sc-pcm.wav"
+          cfg = defaultConfig {cfgPrograms = [5], cfgReverb = 0, cfgTempo = 240, cfgVelocity = 127}
+          -- A second of silence, and then an A for a second
+          song = rest 1 <> hit 1 [fromMidi 69] :: Horizontal [Note 12]
+      renderScore (Just sf2) 48000 floats $ \synth -> do
+        part <- synthPiece synth (setupFor cfg song)
+        over <- perform (const (pure ())) 0 cfg song part
+        over <$ partFinish part over
+      _ <- normalizeWav (-1) floats pcm
+      wav <- BS.drop 44 <$> BS.readFile pcm
+      let left i = let b k = fromIntegral (BS.index wav (6 * i + k)) :: Int; v = b 0 + 256 * b 1 + 65536 * b 2 in if v >= 8388608 then v - 16777216 else v
+          part' a b = fmap left [a .. b - 1]
+          rises xs = length [() | (x, y) <- zip xs (drop 1 xs), x < 0, y >= 0]
+      check "SuperCollider: silent until the note is due, to the sample" (True, True) $
+        (maximum (fmap abs (part' 0 47990)) < 100, maximum (fmap abs (part' 48000 48200)) > 100000)
+      check "SuperCollider: it is in tune, all through the loop" True (abs (rises (part' 52800 91200) - 351) <= 1)
+      check "SuperCollider: and it ends" True (maximum (fmap abs (part' 120000 130000)) < 1000)
+      mapM_ removeFile [floats, pcm]
+  removeFile sf2
+
   n <- readIORef failures
   unless (n == 0) $ do
     putStrLn (show n <> " test(s) failed")
@@ -258,6 +305,30 @@ main = do
     bytes = fmap (fromIntegral . fromEnum) :: String -> [Word8]
     head' (x : _) = x
     head' [] = []
+
+-- | One instrument as program 5, for the keys up to 72. Its recording is a wave of 100
+-- samples, ten times over, at 24 kHz and as if for middle C. Another one comes before it.
+tinySoundFont :: B.Builder
+tinySoundFont = chunk "RIFF" ("sfbk" <> list "sdta" (chunk "smpl" waves) <> list "pdta" tables)
+  where
+    waves = mconcat [B.int16LE (if i < 100 then 0 else round (20000 * sin (2 * pi * fromIntegral (i - 100) * middleC / 24000 :: Double))) | i <- [0 .. 100 + period * 10 + 99 :: Int]]
+    -- So that the loop is a whole number of waves, this C is a little off.
+    middleC = 24000 / fromIntegral period
+    period = 92
+    tables = mconcat
+      [ chunk "phdr" (name "Test" <> w 5 <> w 0 <> w 0 <> zeros 12 <> name "EOP" <> w 0 <> w 0 <> w 1 <> zeros 12)
+      , chunk "pbag" (w 0 <> w 0 <> w 2 <> w 0), chunk "pmod" (zeros 10)
+      , chunk "pgen" (w 17 <> B.int16LE (-50) <> w 41 <> w 0 <> w 0 <> w 0)
+      , chunk "inst" (name "Test" <> w 0 <> name "EOI" <> w 2)
+      , chunk "ibag" (w 0 <> w 0 <> w 1 <> w 0 <> w 5 <> w 0), chunk "imod" (zeros 10)
+      , chunk "igen" (w 17 <> B.int16LE (-100) <> w 43 <> B.word8 0 <> B.word8 72 <> w 54 <> w 1 <> w 52 <> w 0 <> w 53 <> w 1 <> w 0 <> w 0)
+      , chunk "shdr" (sample 0 100 0 0 <> sample 100 1120 100 192 <> name "EOS" <> zeros 26) ]
+    sample a b from to = name "Wave" <> mconcat (fmap B.word32LE [a, b, from, to, 24000]) <> B.word8 60 <> B.word8 0 <> w 0 <> w 1
+    list what inside = chunk "LIST" (what <> inside)
+    chunk what inside = let b = B.toLazyByteString inside in B.string7 what <> B.word32LE (fromIntegral (BL.length b)) <> B.lazyByteString b
+    name s = B.string7 (take 20 (s <> replicate 20 '\0'))
+    zeros k = mconcat (replicate k (B.word8 0))
+    w = B.word16LE
 
 (&) :: a -> (a -> b) -> b
 x & f = f x
