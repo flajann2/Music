@@ -25,14 +25,6 @@ import Music
 ------------------------------------------------------------------------------
 -- Building blocks
 
--- | Notes by name.
-n :: Time -> [String] -> Horizontal [Note 12]
-n d = hit d . fmap pitch
-
--- | Notes by MIDI number.
-m :: Time -> [Int] -> Horizontal [Note 12]
-m d = hit d . fmap fromMidi
-
 -- | Start a part a few milliseconds late (1/512 of a whole note is about
 -- 8 ms at this tempo), the way real players never quite coincide.
 nudge :: Time -> Horizontal a -> Horizontal a
@@ -42,100 +34,98 @@ nudge d h = rest d <> h
 -- these in its own register below.
 data Chord = CMaj | CMin | FOverC | G7 | CFinal
 
--- | Where the chords fall. Every statement is three whole notes after a
--- bar of organ; the chords come in the last half of each call. In the
+-- | Where the chords fall, in eighths. Every statement is three whole notes
+-- after a bar of organ; the chords come in the last half of each call. In the
 -- climax the chords follow the climbing trumpet.
-chordPlan :: [(Time, Time, Chord)]
-chordPlan =
-  [ (5 / 2, 1 / 8, CMaj), (21 / 8, 3 / 8, CMin) -- I: major turns minor
-  , (11 / 2, 1 / 8, CMin), (45 / 8, 3 / 8, CMaj) -- II: minor turns major
-  , (17 / 2, 1 / 8, CMaj), (69 / 8, 3 / 8, FOverC) -- III: the climb
-  , (9, 1 / 4, CMaj), (37 / 4, 1 / 4, FOverC), (19 / 2, 1 / 2, G7)
-  , (10, 2, CFinal)
+chordPlan :: Horizontal Chord
+chordPlan = foldMap (beatsOf named (1 / 8))
+  [ "~@20 C Cm@3" -- I: major turns minor
+  , "~@20 Cm C@3" -- II: minor turns major
+  , "~@20 C F@3 C@2 F@2 G7@4" -- III: the climb
+  , "end@16"
   ]
-
--- | Play a section's voicing of every chord, with rests between.
-section :: (Chord -> [Int]) -> Horizontal [Note 12]
-section voicing = go 0 chordPlan
   where
-    go _ [] = mempty
-    go clock ((t, d, c) : more) = rest (t - clock) <> m d (voicing c) <> go (t + d) more
+    named = \case
+      "C" -> Just CMaj
+      "Cm" -> Just CMin
+      "F" -> Just FOverC
+      "G7" -> Just G7
+      "end" -> Just CFinal
+      _ -> Nothing
+
+-- | Play a section's voicing of every chord.
+section :: (Chord -> [Note 12]) -> Horizontal [Note 12]
+section voicing = fmap voicing chordPlan
 
 ------------------------------------------------------------------------------
 -- The sections
 
--- | The rising call that opens every statement: C, G, C.
-call :: Horizontal [Note 12]
-call = n (1 / 2) ["C4"] <> n (1 / 2) ["G4"] <> n (1 / 2) ["C5"]
-
+-- | The rising call opens every statement: C, G, C.
 trumpet :: Horizontal [Note 12]
-trumpet =
-  rest 1
-    <> call <> n (1 / 8) ["E5"] <> n (3 / 8) ["Eb5"] <> rest 1
-    <> call <> n (1 / 8) ["Eb5"] <> n (3 / 8) ["E5"] <> rest 1
-    <> call
-    <> n (1 / 8) ["E5"] <> n (3 / 8) ["F5"]
-    <> n (1 / 4) ["G5"] <> n (1 / 4) ["A5"] <> n (1 / 2) ["B5"]
-    <> n 2 ["C6"]
+trumpet = foldMap (beats (1 / 8))
+  [ "~@8"
+  , "c5@4 g5@4 c6@4 e6 ef6@3 ~@8"
+  , "c5@4 g5@4 c6@4 ef6 e6@3 ~@8"
+  , "c5@4 g5@4 c6@4 e6 f6@3 g6@2 a6@2 b6@4 c7@16"
+  ]
 
 -- | Horns: the chord in the middle of the orchestra.
-horns :: Chord -> [Int]
-horns = \case
-  CMaj -> [60, 64, 67, 72]
-  CMin -> [60, 63, 67, 72]
-  FOverC -> [60, 65, 69, 72]
-  G7 -> [62, 65, 67, 71]
-  CFinal -> [64, 67, 72, 76]
+horns :: Chord -> [Note 12]
+horns = spell . \case
+  CMaj -> "c5 e5 g5 c6"
+  CMin -> "c5 ef5 g5 c6"
+  FOverC -> "c5 f5 a5 c6"
+  G7 -> "d5 f5 g5 b5"
+  CFinal -> "e5 g5 c6 e6"
 
 -- | Trombones: weight below the horns.
-trombones :: Chord -> [Int]
-trombones = \case
-  CMaj -> [48, 55, 60, 64]
-  CMin -> [48, 55, 60, 63]
-  FOverC -> [48, 53, 57, 60]
-  G7 -> [43, 53, 59, 62]
-  CFinal -> [48, 55, 60, 64]
+trombones :: Chord -> [Note 12]
+trombones = spell . \case
+  CMaj -> "c4 g4 c5 e5"
+  CMin -> "c4 g4 c5 ef5"
+  FOverC -> "c4 f4 a4 c5"
+  G7 -> "g3 f4 b4 d5"
+  CFinal -> "c4 g4 c5 e5"
 
-tuba :: Chord -> [Int]
-tuba = \case
-  G7 -> [31]
-  _ -> [36]
+tuba :: Chord -> [Note 12]
+tuba = spell . \case
+  G7 -> "g2"
+  _ -> "c3"
 
 -- | Violins: the top of the chord, an octave above the horns.
-violins :: Chord -> [Int]
-violins = \case
-  CMaj -> [72, 76, 79, 84]
-  CMin -> [72, 75, 79, 84]
-  FOverC -> [72, 77, 81, 84]
-  G7 -> [74, 77, 79, 83]
-  CFinal -> [76, 79, 84, 88]
+violins :: Chord -> [Note 12]
+violins = spell . \case
+  CMaj -> "c6 e6 g6 c7"
+  CMin -> "c6 ef6 g6 c7"
+  FOverC -> "c6 f6 a6 c7"
+  G7 -> "d6 f6 g6 b6"
+  CFinal -> "e6 g6 c7 e7"
 
-cellos :: Chord -> [Int]
-cellos = \case
-  FOverC -> [41, 48, 53]
-  G7 -> [43, 50, 53]
-  _ -> [36, 43, 48]
+cellos :: Chord -> [Note 12]
+cellos = spell . \case
+  FOverC -> "f3 c4 f4"
+  G7 -> "g3 d4 f4"
+  _ -> "c3 g3 c4"
 
--- | Timpani answer: C and G alternating in eighths for a bar.
-timpaniAnswer :: Horizontal [Note 12]
-timpaniAnswer = stimes 4 (n (1 / 8) ["C2"] <> n (1 / 8) ["G1"])
-
+-- | Timpani answer: C and G alternating in eighths for a bar. Then they roll
+-- into the end.
 timpani :: Horizontal [Note 12]
-timpani =
-  rest 3 <> timpaniAnswer
-    <> rest 2 <> timpaniAnswer
-    <> rest 2 <> timpaniAnswer
-    <> stimes 48 (n (1 / 32) ["C2"]) <> n (1 / 2) ["C2"] -- roll into the end
+timpani = foldMap (beats 1)
+  [ "~@3 [c3 g2]*4"
+  , "~@2 [c3 g2]*4"
+  , "~@2 [c3 g2]*4"
+  , "c3*32 [c3*16 c3]"
+  ]
 
 -- | The low C that holds everything up.
 organ, contrabass :: Horizontal [Note 12]
-organ = n 10 ["C1", "C2"] <> n 2 ["C1", "C2", "G2", "C3", "E3", "G3", "C4"]
-contrabass = n 12 ["C2"]
+organ = beats 1 "[c2,c3]@10 [c2,c3,g3,c4,e4,g4,c5]@2"
+contrabass = phrase 12 "c3"
 
 -- | Only for the last chord: shimmering strings and voices.
 tremoloStrings, choir :: Horizontal [Note 12]
-tremoloStrings = rest 10 <> m 2 [67, 72, 76, 79, 84]
-choir = rest 10 <> m 2 [60, 64, 67, 72]
+tremoloStrings = beats 1 "~@10 [g5,c6,e6,g6,c7]@2"
+choir = beats 1 "~@10 [c5,e5,g5,c6]@2"
 
 ------------------------------------------------------------------------------
 

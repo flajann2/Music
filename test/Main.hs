@@ -9,6 +9,7 @@ import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
 import qualified Data.ByteString.Lazy as BL
 import Data.IORef
+import Data.List (nub, sort)
 import Data.Maybe (mapMaybe)
 import qualified Ex.Chorale
 import qualified Ex.DyadExpansion
@@ -68,9 +69,9 @@ main = do
   check "a keyboard has every semitone from middle C, or only the white keys if it is small" ([60 .. 71], [60, 62, 64]) (notesFor 4 12, notesFor 4 3)
   check "no note is too high for MIDI" [120 .. 127] (notesFor 9 12)
   let deck = DeckShape "A1" 5 3 72 True
-      mini = DeckShape "B2" 3 2 80 False
+      tiny = DeckShape "B2" 3 2 80 False
       song' name = Ex.Profundo.piece {pieceName = name}
-      Design sheets pics = design 4 (fmap song' ["a", "b", "c", "d", "e", "f"]) [deck, mini]
+      Design sheets pics = design 4 (fmap song' ["a", "b", "c", "d", "e", "f"]) [deck, tiny]
       pads d = [(sheetId s, sheetPads s) | s <- sheets, sheetDeck s == d]
   check "each deck has its scores and a keyboard, on more pages if it is small"
     (["scores", "keys"], ["scores", "scores 2", "keys"]) (fmap fst (pads "A1"), fmap fst (pads "B2"))
@@ -97,7 +98,7 @@ main = do
   check "the pieces all fit on one page of an XL" ["scores", "keys"] $
     case design 4 (fmap song' ["a", "b", "c", "d", "e", "f"]) [DeckShape "C3" 8 4 96 True] of Design ss _ -> fmap sheetId ss
   check "pieces can be found again, to light their keys" [("A1", "scores", 5), ("B2", "scores 2", 1)] $
-    pieceKeys (fmap song' ["a", "b", "c", "d", "e", "f"]) [deck, mini] "f"
+    pieceKeys (fmap song' ["a", "b", "c", "d", "e", "f"]) [deck, tiny] "f"
   -- The same as PowerDeck.Plugins.Message has it.
   check "PowerDeck's messages are understood" (Right (CommandDown "note 60" "A1" 3 7)) $
     unpack (BS.pack ([0x85, 7, 0x67] <> bytes "note 60" <> [0x62, 0x41, 0x31, 3, 7]))
@@ -144,6 +145,35 @@ main = do
   check "stresses of 4/4" [0, 2, 1, 2] (fmap fst (pulses (stresses time4'4)))
   check "mopping fills the gap" [(0, Span (1 / 4) 'a'), (1 / 4, Span (1 / 4) 'a'), (1 / 2, Span (1 / 2) 'b')] $
     events (discrete [(0, 'a'), (1 / 2, 'b')] >>> mopping 1 (tortoise 1)) & take 3
+
+  -- Mini-notation -----------------------------------------------------
+  let heardIn :: Int -> String -> Either String [(Time, Time, Int)]
+      heardIn n text = (\p -> sort [(t, d, noteDegree a) | (t, d, a) <- beginnings (p :: Pattern (Note 12)) (0, fromIntegral n)]) <$> mini text
+      onsetsOf text = fmap (fmap (\(t, _, _) -> t)) (heardIn 1 text)
+      sameAs (a, b) = check ("mini: " <> a <> " is " <> b) (heardIn 6 b) (heardIn 6 a)
+  mapM_ sameAs
+    [ ("c*2 d", "[c c] d"), ("c!3 d", "c c c d"), ("c ! ! d", "c!3 d"), ("c@3 d", "c _ _ d")
+    , ("c d . e e e", "[c d] [e e e]"), ("c <d e f>", "[c d c e c f]/3"), ("<c d e>", "[c d e]/3"), ("<c@2 d>", "[c@2 d]/3")
+    , ("<c d>*2", "c d"), ("c(3,8)", "c ~ ~ c ~ ~ c ~"), ("c(5,8)", "c ~ c c ~ c c ~"), ("c(3,8,1)", "~ ~ c ~ ~ c ~ c")
+    , ("c(-3,8)", "~ c c ~ c c ~ c"), ("{c d e}%6", "[c d e]*2"), ("{c d, e f g}", "[c d, {e f g}%2]"), ("c*<2 3>", "<[c c] [c c c]>")
+    , ("c*4%2", "c*2"), ("[c*2]/2 d", "c d"), ("c*1.5", "c*3%2"), ("c d, e", "[c d, e]"), ("  [ c , e ]  ", "[c,e]")
+    , ("c'maj", "[c,e,g]"), ("a4'min7'i1", "[c5,e5,g5,a5]"), ("c'min9'4", "[c,ef,g,bf]"), ("c'maj'4", "[c,e,g,c6]")
+    , ("c'maj'o", "[c4,e,g4]"), ("c'min9'd3", "[g4,c,ef,bf,d6]"), ("cs bf4 ef6", "1 -2 15"), ("c? d?0", "c? d") ]
+  check "mini: nothing ends before its time" (Right [(0, 1, 0), (1 / 2, 1 / 2, 2)]) (heardIn 1 "c/2 d")
+  check "mini: chance is about as it says, and stays as it was" (True, True) $
+    let some = fmap length (onsetsOf "c*1000?0.3") in (either (const False) (\k -> k > 640 && k < 760) some, some == fmap length (onsetsOf "c*1000?0.3"))
+  check "mini: a choice takes one at a time, and each in turn comes up" (True, [0, 4, 7]) $
+    case heardIn 60 "[c | e | g]" of
+      Right hs -> (length hs == 60, nub (sort [n' | (_, _, n') <- hs]))
+      Left _ -> (False, [])
+  check "mini: mistakes are pointed at" (Left "there is no ] at the end:\n  [c e\n      ^") (onsetsOf "[c e")
+  check "mini: and none gets through" [] $
+    [t | t <- ["c q", "c*", "[c|d,e]", "c:3", "<c", "c)", "c(3)", "_ c", "h'maj", "c'nope", "c@0", "{c}%", "1.5"], Right _ <- [onsetsOf t]]
+  check "mini: a passage has its steps and rests" [(1 / 4, Just 0), (1 / 2, Nothing), (1 / 4, Just 2)] $
+    horizontalSteps (fmap noteDegree (beats (1 / 4) "0 ~@2 2" :: Horizontal (Note 7)))
+  check "mini: the same as written by hand" (pulses (lfan 3)) (pulses (meter "x@4 x@2 x x"))
+  check "mini: a silent pattern does not hold up the others" [48] $
+    take 1 [p | (_, _, Start s) <- schedule defaultConfig [cycles 9 "~", cycles 9 "c4" :: Cycles (Note 12)], p <- soundPitches s]
 
   -- Pieces ------------------------------------------------------------
   let dyadVoices = toVoices Ex.DyadExpansion.song

@@ -17,7 +17,7 @@ import Music
 
 -- | Scale degrees of the chord roots, one per bar.
 roots :: [Int]
-roots = [0, 3, 4, 0, 5, 1, 4, 0]
+roots = fmap noteDegree (spell "0 3 4 0 5 1 4 0" :: [Note 7])
 
 -- | How the upper voices move: nothing for the first chord, then the
 -- smoothest voice leading from each root to the next.
@@ -38,10 +38,10 @@ song = proc _ -> do
 
   perVoice
     ( vec4
-        (mopping 1 unit) -- bass: whole notes
-        (mopping 1 (tortoise 1)) -- halves
-        (mopping 1 (rfan 2)) -- slowing down: 1/4 1/4 1/2
-        (mopping 1 (lfan 3)) -- speeding up: 1/2 1/4 1/8 1/8
+        (mopping 1 (meter "x")) -- bass: whole notes
+        (mopping 1 (meter "x x")) -- halves
+        (mopping 1 (meter "x x x@2")) -- slowing down
+        (mopping 1 (meter "x@4 x@2 x x")) -- speeding up
     )
     -< onBar
 

@@ -28,15 +28,16 @@ superior m =
 -- | Phrases that grow by one note, alternately falling from E and rising
 -- back to it.
 melody :: Horizontal (Note 7)
-melody = foldMap (phrase . shape) [1 .. 8]
-  where
-    shape :: Int -> [Note 7]
-    shape k
-      | odd k = fmap fromIntegral [4, 3 .. 4 - k]
-      | otherwise = fmap fromIntegral [4 - k .. 4]
-    phrase xs = case reverse xs of
-      [] -> mempty
-      lastNote : earlier -> notes (1 / 4) (reverse earlier) <> hit (3 / 4) lastNote <> rest (1 / 4)
+melody = foldMap (beats (1 / 4))
+  [ "4 3@3 ~"
+  , "2 3 4@3 ~"
+  , "4 3 2 1@3 ~"
+  , "0 1 2 3 4@3 ~"
+  , "4 3 2 1 0 -1@3 ~"
+  , "-2 -1 0 1 2 3 4@3 ~"
+  , "4 3 2 1 0 -1 -2 -3@3 ~"
+  , "-4 -3 -2 -1 0 1 2 3 4@3 ~"
+  ]
 
 song :: Vertical 3 (Horizontal (Note 12))
 song = fmap (fmap (applyScale key)) (vec3 drone melody (fmap superior melody))

@@ -136,6 +136,8 @@ Over MIDI it is up to the synth. FluidSynth collects sound in a buffer before it
 | =Music.Vertical=   | =Vertical n a=: n simultaneous voices; =chord=, =perVoice=, =toV=         |
 | =Music.Harmony=    | =VoiceLeading v n=: =voiceLead=, =chordStep= (t), =scaleStep= (T), =expand= |
 | =Music.Horizontal= | =Horizontal a=: =hit=, =rest=, =notes=, built with =<>= and =stimes=      |
+| =Music.Mini=       | mini-notation as text: =beats=, =phrase=, =spell=, =meter=                |
+| =Music.Pattern=    | =Pattern a=: what goes round in cycles; =fast=, =stack=, =euclid=, =cycles= |
 | =Music.Rhythm=     | =Meter= trees: =tortoise=, =lfan=, =rfan=, time signatures, =mopping=     |
 | =Music.Dynamics=   | =Envelope= loudness curves; =swell= has voices follow them            |
 | =Music.Play=       | real-time playback, =Playable=, =printNotes=                              |
@@ -153,6 +155,55 @@ Over MIDI it is up to the synth. FluidSynth collects sound in a buffer before it
 - *Rhythm* is a tree of subdivisions laid over time. =mopping w shape=
   repeats each incoming note on every pulse of =shape=, stretched to fill
   the gap until the next note (=w= for the last one).
+
+* Mini-notation
+
+Music can be written as text, in the mini-notation of [[https://tidalcycles.org][TidalCycles]]. Try it without writing
+any Haskell. It goes round until you press Ctrl-C:
+
+#+begin_src fish
+cabal run Music -- mini "c e g"
+cabal run Music -- mini "<c'maj a4'min f4'maj g4'maj>, c6(3,8)" --program 4 --bpm 100
+cabal run Music -- mini "c [e g] ~ <a b>*2" --print --until 2
+#+end_src
+
+| Written             | What it does                                                      |
+|---------------------+-------------------------------------------------------------------|
+| =c e g=             | share a cycle evenly, which is a whole note                       |
+| =~=                 | a rest                                                            |
+| =[e g]=             | several in one step                                               |
+| =[c, e g]=          | at the same time                                                  |
+| =c e . g a b=       | the same as =[c e] [g a b]=                                       |
+| =<c e g>=           | one in each cycle, in turn                                        |
+| =c*2=, =c/2=        | twice as fast, or half as fast                                    |
+| =c!3=, =c ! !=      | three steps of it                                                 |
+| =c@3=, =c _ _=      | one step, three times as long                                     |
+| =c(3,8)=, =c(3,8,2)= | 3 beats spread over 8 steps, and begun 2 steps later              |
+| ={c d e, g a}=, ={c d e}%4= | each line in its own length, with so many steps to a cycle |
+| =c?=, =c?0.2=       | left out half of the time, or with that chance                    |
+| =[c \vert e \vert g]= | one of them at random                                          |
+| =cs=, =ef4=         | sharp and flat, and an octave                                     |
+| =c'maj=, =ef4'min7'i1= | chords, here with an inversion. =chordNames= has all names     |
+
+Numbers can be patterns too, as in =c*<2 3>=. Numbers for notes are degrees of the scale, from 0.
+
+- *Octaves are those of Tidal.* =c= is =c5=, and that is middle C. Everywhere else here, as in
+  =pitch "C4"= and in what =print= says, middle C is C4.
+- *What is left out:* samples (=bd:3=), =..=, and =^=. Chance is not Tidal's own, so the same text may
+  leave out other notes there. Large chords may have other notes than in Tidal.
+
+In Haskell the same text can be a passage, a list of notes, a rhythm, or a pattern:
+
+#+begin_src haskell
+beats (1/8) "c5@4 g5@4 c6@4 e6 ef6@3"   -- each step is an eighth
+phrase 2 "c5 g5 c6"                     -- all of it takes two whole notes
+spell "c5 e5 g5"                        -- [Note 12], or Note 7 from numbers
+mopping 1 (meter "x@4 x@2 x x")         -- a rhythm
+cycles 8 "<c e>(3,8)"                   -- a Pattern (OverloadedStrings), eight times
+#+end_src
+
+All pieces use it for what is written by hand. What they work out, such as voice leading or the
+drifting band of =stargate=, is Haskell.
 
 * Writing a piece
 

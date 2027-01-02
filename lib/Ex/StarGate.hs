@@ -113,25 +113,14 @@ timeline = go 0
     go _ [] = mempty
     go clock ((t, d, x) : more) = rest (t - clock) <> hit d x <> go (t + d) more
 
-midi :: [Int] -> [Note 12]
-midi = fmap fromMidi
-
 -- | Close clusters down where neighbouring semitones beat against each
 -- other and blur into a growl.
 subCluster :: Horizontal [Note 12]
 subCluster =
-  rest 2
-    <> foldMap
-      (\(d, ps) -> hit d (midi ps))
-      [ (4, [24, 25, 26])
-      , (6, [26, 27, 28, 29])
-      , (6, [28, 29, 30])
-      , (6, [31, 32])
-      , (4, [23, 24, 25, 26])
-      , (6, [21, 22, 23, 24, 25])
-      , (6, [24, 26, 27])
-      , (4, [24, 25])
-      ]
+  foldMap (beats 1)
+    [ "~@2 [c2,cs2,d2]@4 [d2,ef2,e2,f2]@6 [e2,f2,fs2]@6 [g2,af2]@6"
+    , "[b1,c2,cs2,d2]@4 [a1,bf1,b1,c2,cs2]@6 [c2,d2,ef2]@6 [c2,cs2]@4"
+    ]
 
 subSwell :: Envelope
 subSwell =
@@ -153,8 +142,8 @@ rolls = timeline (window 8 14 7 <> window 26 42 99)
     window from to seed =
       let lengths = fmap (\r -> [1 / 32, 3 / 64, 1 / 24, 1 / 16] !! ((r `div` 65536) `mod` 4)) (randoms seed)
           onsets = takeWhile (< to) (scanl (+) from lengths)
-       in [ (t, min d (to - t), midi [drum])
-          | (t, d, drum) <- zip3 onsets lengths (cycle [33, 36])
+       in [ (t, min d (to - t), [drum])
+          | (t, d, drum) <- zip3 onsets lengths (cycle (spell "a2 c3"))
           ]
 
 -- | Thunder: rolls that surge and break.
@@ -167,7 +156,7 @@ rollSwell =
 
 -- | The General MIDI seashore pitched far down: a slow wash of noise.
 wash :: Horizontal [Note 12]
-wash = rest 4 <> foldMap (\p -> hit 5 (midi [p])) [36, 31, 34, 29, 33, 28, 31, 30]
+wash = rest 4 <> beats 5 "c3 g2 bf2 f2 a2 e2 g2 fs2"
 
 washSwell :: Envelope
 washSwell = envelope [(0, 0), (6, 0.4), (14, 0.6), (20, 0.2), (26, 0.5), (32, 0.9), (38, 0.6), (44, 0)]

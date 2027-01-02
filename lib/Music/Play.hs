@@ -316,7 +316,7 @@ programsFor cfg n = take n (ps <> repeat (foldl (\_ p -> p) 0 ps))
 -- 'cfgUntil', or after 400 notes for pieces that never end.
 printNotes :: Playable a => PlayConfig -> a -> IO ()
 printNotes cfg music = do
-  let ns = [(t, v, s) | (t, v, Start s) <- schedule cfg music]
+  let ns = [(t, v, s) | (t, v, Start s) <- schedule cfg music, not (null (soundPitches s))]
       shown = maybe (take 400) (const id) (cfgUntil cfg) ns
   forM_ shown $ \(t, v, s) ->
     printf "%9s  voice %-2d  %-8s  %s\n"

@@ -2,6 +2,10 @@
 
 * Not released yet
 
+- Mini-notation, as in TidalCycles: =Music.Mini=, over =Music.Pattern=, which is music that goes
+  round in cycles. =Music mini "c'maj [e g] <a b>*2"= plays it at once. Written from Tidal's
+  documentation, not from its code, so the license is still MIT.
+- The pieces are written in it where they were written by hand. They play the same notes as before.
 - SuperCollider plays now, live and in =render=, with the instruments of the same General
   MIDI soundfont. =play= starts it and stops it again, so there is nothing to start first.
   Notes are sent ahead with their times and are placed to the sample. =--midi= or =--port=

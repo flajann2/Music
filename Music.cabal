@@ -48,7 +48,9 @@ library
     Music.MIDI.ALSA
     Music.MIDI.File
     Music.MIDI.Synth
+    Music.Mini
     Music.OSC
+    Music.Pattern
     Music.Pitch
     Music.Play
     Music.Render
