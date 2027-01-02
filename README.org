@@ -120,8 +120,8 @@ another machine for instance.
 
 ** How soon a note sounds
 A key press becomes a note in one to four milliseconds, and it is heard with the next block
-of sound that PipeWire asks for. We ask it for blocks of 256 samples, which is 5 ms. Set
-=PIPEWIRE_LATENCY= to have others: =64/48000= answers sooner, but crackles if the computer
+of sound that PipeWire asks for. For =deck= we ask for blocks of 512 samples, which is 11 ms. Set
+=PIPEWIRE_LATENCY= to have others: =128/48000= answers sooner, but crackles if the computer
 cannot keep up.
 
 Over MIDI it is up to the synth. FluidSynth collects sound in a buffer before it plays any, and
@@ -226,8 +226,10 @@ language, nor of a Haskell library for it.
 - *The sound* was set to match FluidSynth's with the options below, instrument by instrument, so that the
   pieces have the balance they were written with. Reverb and chorus are =hall= in
   =lib/Music/SuperCollider/Synths.hs=, and the place to start if you want a room of your own.
-- *Time.* Notes are sent 150 ms early with the moment they are for, so a busy computer does not make
+- *Time.* Notes are sent 300 ms early with the moment they are for, so a busy computer does not make
   the rhythm uneven. Notes from the Stream Deck are played at once.
+- *Pops* mean that it cannot keep up. =play= asks PipeWire for blocks of 2048 samples, but the smallest that any
+  program asks for is what all get. =pw-top= shows who that is, and counts the misses under =ERR=.
 - *Pitch.* Notes may lie between the keys as far as SuperCollider goes (=partOn= takes a =Double=). The
   pieces cannot say so yet.
 

@@ -198,7 +198,7 @@ runDeck :: DeckConfig -> [Piece] -> IO ()
 runDeck cfg pieces = do
   -- So that a busy piece does not hold up the keys.
   setNumCapabilities . max 2 =<< getNumCapabilities
-  withSynth (defaultConfig {cfgSynth = deckSynth cfg, cfgSoundfont = deckSoundfont cfg, cfgPort = deckPort cfg}) $ \synth -> do
+  withSynth (defaultConfig {cfgSynth = deckSynth cfg, cfgSoundfont = deckSoundfont cfg, cfgBlock = 512, cfgPort = deckPort cfg}) $ \synth -> do
     keys <- synthKeys synth Setup {setupPrograms = [deckProgram cfg], setupVelocity = deckVelocity cfg, setupReverb = cfgReverb defaultConfig}
     putStrLn ("Playing on " <> synthName synth <> ".")
     putStrLn "Waiting for PowerDeck. Ctrl-C to stop."

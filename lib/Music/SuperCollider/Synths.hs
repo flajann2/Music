@@ -43,18 +43,22 @@ note name filtered = SynthDef name controls $ \c -> do
           _ -> pure 0
   ratio <- midiratio =<< pure swing .* c "vibratoPitch" .+ pure wobble .* c "lfoPitch" .+ pure bend .* c "bendPitch"
 
-  -- Through the recording once, and then around its loop. The second phasor
-  -- starts as the first one passes the end of the loop, just as far into the
-  -- loop as that is past it, so there is no seam.
+  -- Through the recording once, and then around the loop that follows it. The second
+  -- phasor starts one step into the loop as the first one passes the beginning of it.
+  -- How far it should have been is known then, and what is missing is added from there on.
   speed <- c "rate" .* pure ratio .* ugen "SampleDur" Once []
   from <- c "from"
   loopStart <- c "loopStart"
-  loopEnd <- c "loopEnd"
+  loopEnd <- pure loopStart .+ c "loopLength"
   once <- ugen "Phasor" Audio [0, speed, from, 1e9, from]
-  past <- pure once .- pure loopEnd
-  around <- ugen "Phasor" Audio [past, speed, loopStart, loopEnd, loopStart]
+  -- Nothing comes after the end of a recording, however long it may ring by its envelope
+  _ <- ugen "FreeSelf" Control . pure =<< ugen "A2K" Control . pure =<< pure once .> c "end"
+  past <- pure once .- pure loopStart
   looping <- pure past .> pure 0
-  place <- ugen "Select" Audio [looping, once, around]
+  around <- ugen "Phasor" Audio [looping, speed, loopStart, loopEnd, loopStart]
+  short <- ugen "Latch" Audio . (: [looping]) =<< pure past .- pure speed
+  joined <- pure around .+ pure short
+  place <- ugen "Select" Audio [looping, once, joined]
   buffer <- c "buffer"
   raw <- ugen "BufRd" Audio [buffer, place, 0, 4]
 
@@ -87,7 +91,7 @@ note name filtered = SynthDef name controls $ \c -> do
   where
     controls =
       [ ("out", 0), ("buffer", 0), ("gate", 1), ("amp", 1), ("pan", 0), ("reverb", 0), ("chorus", 0)
-      , ("rate", 48000), ("from", 0), ("loopStart", 0), ("loopEnd", 1e9)
+      , ("rate", 48000), ("from", 0), ("loopStart", 1e9), ("loopLength", 1), ("end", 1e9)
       , ("delay", 0), ("attack", 0.001), ("hold", 0), ("decay", 0), ("sustain", 1), ("sustainCurve", 0), ("release", 0.1)
       , ("cutoff", 135), ("rq", 1)
       , ("vibratoRate", 0), ("vibratoDelay", 0), ("vibratoPitch", 0)
