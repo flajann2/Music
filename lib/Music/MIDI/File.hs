@@ -1,6 +1,6 @@
 -- | Standard MIDI Files.
 --
--- Writes exactly what 'Music.Play.playWith' would send, as a type-1 MIDI
+-- Writes exactly what 'Music.Play.playWith' would send over MIDI, as a type-1 MIDI
 -- file: a tempo track plus one track per voice, with the same channels,
 -- programs, velocity, reverb send and expression swells. The file opens in
 -- any DAW or notation program, and FluidSynth can render it to audio
@@ -74,7 +74,7 @@ midiFileBytes cfg music =
     performed =
       concat
         [ case action of
-            Control cc v -> [Ev (toTick t) 1 ch (Raw [0xB0 + w8 ch, w8 cc, w8 (clamp7 v)])]
+            Level x -> [Ev (toTick t) 1 ch (Raw [0xB0 + w8 ch, 11, w8 (clamp7 (round (127 * x)))])]
             Start s ->
               concat
                 [ [ Ev (toTick t) 2 ch (On p (max 1 (clamp7 (cfgVelocity cfg))))
@@ -84,7 +84,8 @@ midiFileBytes cfg music =
                 , p >= 0
                 , p <= 127
                 ]
-        | (t, ch, action) <- schedule cfg music
+        | (t, v, action) <- schedule cfg music
+        , let ch = channels !! v
         ]
 
     events = restrike (sortOn (\e -> (evTick e, evPriority e)) (setup <> performed))

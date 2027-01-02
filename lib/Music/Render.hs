@@ -1,9 +1,9 @@
 {-# LANGUAGE BangPatterns #-}
 
--- | Rendering pieces to audio files with FluidSynth.
+-- | Rendering pieces to audio files.
 --
--- FluidSynth renders the MIDI file to a 32-bit float WAV, which cannot
--- clip however loud the music gets. That is then normalised so its peak
+-- SuperCollider, or FluidSynth if the configuration says 'Midi', renders to
+-- a 32-bit float WAV, which cannot clip however loud the music gets. That is then normalised so its peak
 -- sits just below full scale and saved as 24-bit PCM, so quiet and loud
 -- pieces all come out at a proper level.
 module Music.Render
@@ -15,7 +15,7 @@ module Music.Render
   ) where
 
 import Control.Exception (IOException, throwIO, try)
-import Control.Monad (filterM, unless)
+import Control.Monad (unless)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Builder as B
 import qualified Data.ByteString.Lazy as BL
@@ -25,15 +25,16 @@ import Data.Int (Int32)
 import Data.Word (Word32)
 import GHC.Float (castWord32ToFloat)
 import Music.MIDI.File
-import Music.Play (Playable, PlayConfig)
-import System.Directory (doesFileExist, removeFile)
+import Music.Play hiding (channels)
+import Music.SoundFont (findSoundFont, usualSoundFonts)
+import Music.SuperCollider (renderScore)
+import Music.Synth (partFinish, synthPiece)
+import System.Directory (removeFile)
 import System.Exit (ExitCode (..))
 import System.Process (readProcessWithExitCode)
 
 data RenderConfig = RenderConfig
-  { renderSoundfonts :: [FilePath]
-  -- ^ Tried in order; the first that exists is used.
-  , renderSampleRate :: Int
+  { renderSampleRate :: Int
   , renderPeakDb :: Double
   -- ^ Where the loudest sample ends up, in dBFS.
   , renderFluidOptions :: [String]
@@ -44,11 +45,7 @@ data RenderConfig = RenderConfig
 defaultRender :: RenderConfig
 defaultRender =
   RenderConfig
-    { renderSoundfonts =
-        [ "/usr/share/soundfonts/SGM-V2.01.sf2"
-        , "/usr/share/soundfonts/FluidR3_GM.sf2"
-        ]
-    , renderSampleRate = 48000
+    { renderSampleRate = 48000
     , renderPeakDb = -1
     , renderFluidOptions =
         [ "-o", "synth.reverb.room-size=0.9"
@@ -57,23 +54,27 @@ defaultRender =
         ]
     }
 
--- | Write @base.mid@ and render it to @wav@.
+-- | Write a piece as MIDI and as a normalised 24-bit WAV.
 renderPiece :: Playable a => RenderConfig -> PlayConfig -> FilePath -> FilePath -> a -> IO ()
 renderPiece rc cfg midiPath wavPath music = do
   writeMidiFile cfg midiPath music
   putStrLn ("Wrote " <> midiPath)
-  renderMidi rc midiPath wavPath
+  case cfgSynth cfg of
+    Midi -> renderMidi rc (cfgSoundfont cfg) midiPath wavPath
+    SuperCollider -> do
+      let floatPath = wavPath <> ".float.wav"
+      putStrLn ("Rendering " <> wavPath <> " with SuperCollider ...")
+      renderScore (cfgSoundfont cfg) (renderSampleRate rc) floatPath $ \synth -> do
+        part <- synthPiece synth (setupFor cfg music)
+        end <- perform (const (pure ())) 0.01 cfg music part
+        end <$ partFinish part end
+      normalized rc floatPath wavPath
 
--- | Render an existing MIDI file to a normalised 24-bit WAV.
-renderMidi :: RenderConfig -> FilePath -> FilePath -> IO ()
-renderMidi rc midiPath wavPath = do
-  found <- filterM doesFileExist (renderSoundfonts rc)
-  sf <- case found of
-    sf : _ -> pure sf
-    [] ->
-      ioError . userError $
-        "No soundfont found. Install soundfont-sgm or pass --soundfont FILE.\nLooked for: "
-          <> unwords (renderSoundfonts rc)
+-- | Render an existing MIDI file with FluidSynth to a normalised 24-bit WAV, with
+-- a soundfont or else the usual one.
+renderMidi :: RenderConfig -> Maybe FilePath -> FilePath -> FilePath -> IO ()
+renderMidi rc font midiPath wavPath = do
+  sf <- findSoundFont (maybe usualSoundFonts pure font)
   let floatPath = wavPath <> ".float.wav"
   putStrLn ("Rendering " <> wavPath <> " with " <> sf <> " ...")
   -- FluidSynth's output (including ALSA's device-probing noise) is only
@@ -90,6 +91,11 @@ renderMidi rc midiPath wavPath = do
     Right (ExitSuccess, _, _) -> pure ()
     Right (ExitFailure code, out, err) ->
       ioError (userError ("FluidSynth failed (exit " <> show code <> "):\n" <> out <> err))
+  normalized rc floatPath wavPath
+
+-- | Turn what a synth made into what we want, and say so.
+normalized :: RenderConfig -> FilePath -> FilePath -> IO ()
+normalized rc floatPath wavPath = do
   gainDb <- normalizeWav (renderPeakDb rc) floatPath wavPath
   removeFile floatPath
   putStrLn

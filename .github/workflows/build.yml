@@ -18,7 +18,7 @@ jobs:
       GHC: 9.14.1
     steps:
       - name: Install libraries
-        run: pacman -Syu --noconfirm --needed base-devel git curl tar gmp ncurses alsa-lib zeromq
+        run: pacman -Syu --noconfirm --needed base-devel git curl tar gmp ncurses alsa-lib zeromq supercollider
       - uses: actions/checkout@v5
       - name: Install GHC and cabal
         run: |

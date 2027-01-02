@@ -1,8 +1,8 @@
 -- | Loudness that changes over time.
 --
 -- An 'Envelope' is a smooth curve of loudness from 0 (silent) to 1 (full)
--- over musical time. Wrapping music in 'swell' makes the player send it as
--- MIDI expression (controller 11) on that music's channels, which
+-- over musical time. Wrapping music in 'swell' makes that music's voices
+-- follow it. Over MIDI it is sent as expression (controller 11), which
 -- FluidSynth follows and which a VCV Rack MIDI-CC module can turn into a
 -- control voltage.
 module Music.Dynamics

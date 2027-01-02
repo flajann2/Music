@@ -2,34 +2,24 @@
 
 Write music as signal functions over exact musical time, with pitch
 expressed through scale hierarchies and harmony moved by voice leadings.
-Pieces play in real time over the ALSA sequencer.
+Pieces play in real time through SuperCollider, or over MIDI.
 
 The ideas follow Sandy Maguire's [[https://github.com/isovector/denomusic][denomusic]]
 (Tymoczko's geometry of music + Conal Elliott's FRP); this is an
-independent, lightweight implementation that depends only on =base= and
-=containers=.
+independent, lightweight implementation that depends on little more than
+what comes with GHC.
 
 * Quick start
 
-Install FluidSynth and the SGM soundfont (a rich General MIDI bank from
-the AUR, much fuller than FluidR3 in brass and strings):
+Install SuperCollider, PipeWire's library for it, and the SGM soundfont (a rich General MIDI
+bank from the AUR, much fuller than FluidR3 in brass and strings):
 
 #+begin_src fish
-aura -S fluidsynth
+aura -S supercollider pipewire-jack
 aura -A soundfont-sgm
 #+end_src
 
-Start the synth with a large hall reverb. It takes a few seconds to load
-the roughly 240 MB soundfont before its MIDI port appears:
-
-#+begin_src fish
-fluidsynth -a pipewire -m alsa_seq -g 0.3 -o synth.reverb.room-size=0.9 -o synth.reverb.width=1 -o synth.reverb.level=0.9 -is /usr/share/soundfonts/SGM-V2.01.sf2
-#+end_src
-
-Or set it up once as a background service that starts at login: see
-[[*Running FluidSynth as a service]].
-
-Then, in another terminal:
+Then:
 
 #+begin_src fish
 cabal run Music -- list
@@ -37,11 +27,14 @@ cabal run Music -- play chorale
 cabal run Music -- play dyads --bpm 110
 cabal run Music -- play zarathustra
 cabal run Music -- print tintinnabuli --until 4
-cabal run Music -- ports
 #+end_src
 
-=play= finds FluidSynth or TiMidity on its own; use =--port 128:0= or
-=--port fluid= to choose. Ctrl-C stops cleanly (all notes off).
+=play= starts SuperCollider by itself, on the speakers that are your default, and stops it at
+the end. Ctrl-C fades out. Instruments come from SGM if it is there, otherwise from
+FluidR3, or from =--soundfont FILE=.
+
+To play over MIDI instead, to FluidSynth, VCV Rack or hardware, add =--midi=, or say where to
+with =--port=: see [[*Playing over MIDI]].
 
 * From a Stream Deck
 
@@ -63,7 +56,7 @@ cabal run Music -- deck
 Stop this, and its keys go grey until you start it again. You can copy any of them to a
 page of your own in PowerDeck, and they play from there too.
 
-FluidSynth has to be running first. PowerDeck can come and go: this finds it again.
+PowerDeck can come and go: this finds it again. With =--midi=, the synth has to be running first.
 It needs the ZeroMQ library (=aura -S zeromq=), and a PowerDeck later than 0.1.6.0 that
 takes plugins, as the ones from the AUR do.
 
@@ -126,10 +119,13 @@ Set =POWERDECK_PLUGINS= to where PowerDeck listens if that is not the usual plac
 another machine for instance.
 
 ** How soon a note sounds
-A key press becomes a MIDI note in one to four milliseconds. What you hear after that is
-up to FluidSynth: it collects sound in a buffer before it plays any. A smaller one, such as
-=-o audio.period-size=64 -o audio.periods=2=, answers sooner, but crackles if the
-computer cannot keep up.
+A key press becomes a note in one to four milliseconds, and it is heard with the next block
+of sound that PipeWire asks for. We ask it for blocks of 256 samples, which is 5 ms. Set
+=PIPEWIRE_LATENCY= to have others: =64/48000= answers sooner, but crackles if the computer
+cannot keep up.
+
+Over MIDI it is up to the synth. FluidSynth collects sound in a buffer before it plays any, and
+=-o audio.period-size=64 -o audio.periods=2= makes that smaller.
 
 * The model
 
@@ -141,7 +137,7 @@ computer cannot keep up.
 | =Music.Harmony=    | =VoiceLeading v n=: =voiceLead=, =chordStep= (t), =scaleStep= (T), =expand= |
 | =Music.Horizontal= | =Horizontal a=: =hit=, =rest=, =notes=, built with =<>= and =stimes=      |
 | =Music.Rhythm=     | =Meter= trees: =tortoise=, =lfan=, =rfan=, time signatures, =mopping=     |
-| =Music.Dynamics=   | =Envelope= loudness curves; =swell= sends them as MIDI expression (CC 11) |
+| =Music.Dynamics=   | =Envelope= loudness curves; =swell= has voices follow them            |
 | =Music.Play=       | real-time playback, =Playable=, =printNotes=                              |
 
 =import Music= brings in all of it.
@@ -207,15 +203,57 @@ To add it to the command line, give it a =Piece= and list it in
   or =takeE=, or play with =--until=.
 - There is no =ArrowChoice= instance, so use =arr= with =if= or =case=
   rather than =if= commands inside =proc=.
-- MIDI output needs Linux with the =snd-seq= module and =alsa-lib=.
+- Playing over MIDI needs Linux with the =snd-seq= module and =alsa-lib=.
 
 * Dynamics and VCV Rack
 
 =swell (envelope [(0, 0), (4, 1)]) music= fades =music= in over a bar.
-The curve is sent as controller 11 (expression) on each of that music's
+Over MIDI the curve is sent as controller 11 (expression) on each of that music's
 channels, about 16 times per second. FluidSynth follows it directly; in
 VCV Rack, a MIDI-CC module listening to CC 11 on a voice's channel gives
 a voltage to drive a VCA or filter.
+
+* SuperCollider
+
+What is here talks to SuperCollider's server, =scsynth=, over OSC. It has no need of the SuperCollider
+language, nor of a Haskell library for it.
+
+- *Instruments.* A note is a recording from the soundfont, with the loop, envelopes, filter and
+  vibrato that the soundfont gives it. =Music.SoundFont= reads those. What a soundfont says about
+  MIDI controllers is left out.
+- *Recordings* that are used are kept as WAV files in =~/.cache/haskell-music=, as SuperCollider
+  cannot read soundfonts. You can delete them at any time.
+- *The sound* was set to match FluidSynth's with the options below, instrument by instrument, so that the
+  pieces have the balance they were written with. Reverb and chorus are =hall= in
+  =lib/Music/SuperCollider/Synths.hs=, and the place to start if you want a room of your own.
+- *Time.* Notes are sent 150 ms early with the moment they are for, so a busy computer does not make
+  the rhythm uneven. Notes from the Stream Deck are played at once.
+- *Pitch.* Notes may lie between the keys as far as SuperCollider goes (=partOn= takes a =Double=). The
+  pieces cannot say so yet.
+
+If there is no sound, what =scsynth= said is shown if it did not start. If it did,
+=pw-link -l= should have =haskell-music= connected to your speakers while a piece plays.
+
+* Playing over MIDI
+
+#+begin_src fish
+aura -S fluidsynth
+fluidsynth -a pipewire -m alsa_seq -g 0.3 -o synth.reverb.room-size=0.9 -o synth.reverb.width=1 -o synth.reverb.level=0.9 -is /usr/share/soundfonts/SGM-V2.01.sf2
+#+end_src
+
+It takes a few seconds to load the soundfont before its MIDI port appears. Then, in
+another terminal:
+
+#+begin_src fish
+cabal run Music -- ports
+cabal run Music -- play zarathustra --midi
+cabal run Music -- play zarathustra --port 128:0
+cabal run Music -- deck --midi
+#+end_src
+
+=--midi= finds FluidSynth or TiMidity on its own; =--port 128:0= or =--port fluid=
+chooses. Or set it up once as a background service that starts at login: see
+[[*Running FluidSynth as a service]].
 
 * Getting the best sound from FluidSynth
 
@@ -277,7 +315,7 @@ few seconds to load:
 systemctl --user status fluidsynth.service; and aconnect -o
 #+end_src
 
-=FLUID Synth= should be listed; =cabal run Music -- play zarathustra=
+=FLUID Synth= should be listed; =cabal run Music -- play zarathustra --midi=
 then finds it on its own.
 
 Day to day:
@@ -295,16 +333,18 @@ journalctl --user -u fluidsynth.service -e
 
 * Rendering to audio files
 
-=render= writes a piece as a standard MIDI file and has FluidSynth render
-it to WAV, faster than real time, with SGM and the same hall reverb:
+=render= writes a piece as a standard MIDI file, and has SuperCollider render
+it to WAV, much faster than real time:
 
 #+begin_src fish
 cabal run Music -- render zarathustra
 cabal run Music -- render stargate --out stargate-take2.wav
+cabal run Music -- render chorale --midi
 cabal run Music -- render chorale --midi-only
 #+end_src
 
-- FluidSynth renders to 32-bit float, which cannot clip. The result is
+- With =--midi= FluidSynth renders the MIDI file, and with =--midi-only= nobody does.
+- Both render to 32-bit float, which cannot clip. The result is
   then normalised so its loudest sample sits at -1 dBFS and saved as
   24-bit / 48 kHz WAV, so quiet and loud pieces all come out at a proper
   level. A live session never needs to be running.
