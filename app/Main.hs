@@ -37,6 +37,7 @@ usage =
     , "  Music list                        list the pieces"
     , "  Music ports                       list MIDI ports you can play to"
     , "  Music play  PIECE [OPTIONS]       play in real time"
+    , "  Music mini  NOTATION [OPTIONS]    play mini-notation round and round, as \"c'maj [e g] <a b>*2\""
     , "  Music print PIECE [OPTIONS]       print the notes instead"
     , "  Music render PIECE [OPTIONS]      write PIECE.mid and a normalised PIECE.wav"
     , "  Music deck [DECK OPTIONS]         play from a Stream Deck, through PowerDeck"
@@ -49,6 +50,10 @@ usage =
     , "  --until T      stop at T whole notes (e.g. 8 or 33/4)"
     , "  --velocity V   MIDI velocity, 1-127"
     , "  --reverb R     reverb amount, 0-127"
+    , ""
+    , "Mini options:"
+    , "  --program N    General MIDI instrument, 0-127 (default 0, piano)"
+    , "  --print        print the notes instead"
     , ""
     , "Render options:"
     , "  --out FILE         WAV file to write (default PIECE.wav)"
@@ -71,6 +76,13 @@ main = do
     ["ports"] -> showPorts
     "deck" : opts -> either (\err -> die' (err <> "\n" <> usage)) deck (deckOpts opts defaultDeck)
     "play" : name : opts -> withPiece name opts playWith
+    "mini" : text : opts -> do
+      let (program, opts1) = takeOpt "--program" opts
+          instrument' = maybe (Right 0) (readArg "--program") program
+          run = if "--print" `elem` opts1 then printNotes else playWith
+      case (,,) <$> (mini text :: Either String (Pattern (Note 12))) <*> instrument' <*> parseOpts (filter (/= "--print") opts1) defaultConfig of
+        Right (music, n, cfg) -> run cfg {cfgPrograms = [max 0 (min 127 n)]} music
+        Left err -> die' err
     "print" : name : opts -> withPiece name opts printNotes
     "render" : name : opts -> do
       let (out, opts1) = takeOpt "--out" opts

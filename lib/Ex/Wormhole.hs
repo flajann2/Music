@@ -30,9 +30,6 @@ peak = 26
 breaking = peak + 3
 end = 36
 
-midi :: [Int] -> [Note 12]
-midi = fmap fromMidi
-
 -- | How far along the way to the peak a time is, from 0 to 1.
 progress :: Time -> Double
 progress t = max 0 (min 1 (fromRational (t / peak)))
@@ -52,30 +49,21 @@ gathering from top = envelope $
 
 -- | From one note to a cluster of six, all below 50 Hz.
 ground :: Horizontal [Note 12]
-ground = foldMap (\(d, ps) -> hit d (midi ps))
-  [ (6, [24])
-  , (5, [24, 25])
-  , (5, [24, 25, 27])
-  , (5, [23, 24, 26, 27])
-  , (5, [22, 24, 25, 27, 28])
-  , (breaking - peak, [21, 22, 24, 25, 27, 28])
-  , (end - breaking, [21, 22, 24])
-  ]
+ground =
+  phrase peak "c2@6 [c2,cs2]@5 [c2,cs2,ef2]@5 [b1,c2,d2,ef2]@5 [bf1,c2,cs2,ef2,e2]@5"
+    <> phrase (breaking - peak) "[a1,bf1,c2,cs2,ef2,e2]"
+    <> phrase (end - breaking) "[a1,bf1,c2]"
 
 -- | The same an octave up, for speakers that cannot reach down there.
 upperGround :: Horizontal [Note 12]
-upperGround = rest 6 <> foldMap (\(d, ps) -> hit d (midi ps))
-  [ (5, [36, 37])
-  , (5, [36, 37, 39])
-  , (5, [35, 36, 38])
-  , (5, [34, 36, 37, 39])
-  , (breaking - peak, [33, 34, 36, 37, 39])
-  , (end - breaking - 2, [33, 34])
-  ]
+upperGround =
+  phrase peak "~@6 [c3,cs3]@5 [c3,cs3,ef3]@5 [b2,c3,d3]@5 [bf2,c3,cs3,ef3]@5"
+    <> phrase (breaking - peak) "[a2,bf2,c3,cs3,ef3]"
+    <> phrase (end - breaking - 2) "[a2,bf2]"
 
 -- | A beating of the air, slowed down until it can be felt.
 throb :: Horizontal [Note 12]
-throb = rest 8 <> foldMap (\(d, p) -> hit d (midi [p])) [(6, 28), (6, 26), (6, 25), (breaking - peak, 24), (5, 24)]
+throb = phrase peak "~@8 e2@6 d2@6 cs2@6" <> phrase (breaking - peak) "c2" <> phrase 5 "c2"
 
 ------------------------------------------------------------------------------
 -- The drums
@@ -83,14 +71,14 @@ throb = rest 8 <> foldMap (\(d, p) -> hit d (midi [p])) [(6, 28), (6, 26), (6, 2
 -- | Strokes that come closer together: at first a few in a bar and never
 -- regular, by the peak too fast to tell apart. Given when they begin, two
 -- notes to choose from, and a seed.
-strokes :: Time -> [Int] -> Int -> Horizontal [Note 12]
+strokes :: Time -> [Note 12] -> Int -> Horizontal [Note 12]
 strokes from drums seed = timeline (go from (randoms seed))
   where
     go t (a : b : more)
       | t >= breaking + 3 = []
       | otherwise =
           let gap = quantised t * ([3 / 4, 1, 1, 5 / 4] !! dice 4 a)
-           in (t, gap, midi [drums !! dice (length drums) b]) : go (t + gap) more
+           in (t, gap, [drums !! dice (length drums) b]) : go (t + gap) more
     go _ _ = []
     dice k r = (r `div` 65536) `mod` k
     -- Halves, then ever smaller, and thinning out again after the break.
@@ -111,8 +99,8 @@ claps :: [Time]
 claps = takeWhile (< peak) (scanl (+) 5 [4, 7 / 2, 3, 5 / 2, 2, 3 / 2, 3 / 2, 1, 1, 3 / 4, 3 / 4, 1 / 2]) <> [peak, peak + 1, peak + 2, breaking]
 
 -- | Each clap strikes and rolls on until the next.
-clap :: [Int] -> Horizontal [Note 12]
-clap ps = timeline [(t, min 3 (next - t), midi ps) | (t, next) <- zip claps (drop 1 claps <> [end])]
+clap :: [Note 12] -> Horizontal [Note 12]
+clap ps = timeline [(t, min 3 (next - t), ps) | (t, next) <- zip claps (drop 1 claps <> [end])]
 
 -- | Loudest as it strikes, and rolling away. Nearer each time.
 clapSwell :: Double -> Envelope
@@ -126,13 +114,14 @@ clapSwell top = envelope (concat [strike t (next - t) | (t, next) <- zip claps (
 -- What climbs
 
 -- | Up by a semitone at a time, faster towards the end, and held at the top.
-climb :: Time -> [Int] -> Horizontal [Note 12]
+climb :: Time -> [Note 12] -> Horizontal [Note 12]
 climb from chord' = rest from <> go from 0
   where
+    go :: Time -> Note 12 -> Horizontal [Note 12]
     go t up
       | t >= peak = hit (breaking - peak) (at' up)
       | otherwise = let d = min (peak - t) (if t < 18 then 1 else 1 / 2) in hit d (at' up) <> go (t + d) (up + 1)
-    at' up = midi (fmap (+ up) chord')
+    at' up = fmap (+ up) chord'
 
 climbSwell :: Time -> Double -> Envelope
 climbSwell from top = envelope [(from, 0), (peak - 4, top * 0.5), (peak, top), (breaking - 1 / 8, top), (breaking, 0)]
@@ -145,14 +134,14 @@ song = fmap (\(Swelled e part) -> swell (scaleEnvelope 0.8 e) part)
   [ swell (gathering 0 1) ground
   , swell (gathering 6 0.7) upperGround
   , swell (gathering 8 0.85) throb
-  , swell (gathering 3 0.7) (strokes 3 [28, 31, 33] 7)
-  , swell (gathering 9 0.65) (strokes 9 [33, 36, 38] 42)
-  , swell (gathering 14 0.6) (strokes 14 [24, 26, 29] 99)
-  , swell (clapSwell 0.7) (clap [24, 31])
-  , swell (clapSwell 0.6) (clap [28])
-  , swell (gathering 4 0.75) (rest 4 <> hit (breaking - 4) (midi [28]) <> hit (end - breaking) (midi [24]))
-  , swell (climbSwell 12 0.5) (climb 12 [29, 36])
-  , swell (climbSwell 14 0.5) (climb 14 [35, 36, 41])
+  , swell (gathering 3 0.7) (strokes 3 (spell "e2 g2 a2") 7)
+  , swell (gathering 9 0.65) (strokes 9 (spell "a2 c3 d3") 42)
+  , swell (gathering 14 0.6) (strokes 14 (spell "c2 d2 f2") 99)
+  , swell (clapSwell 0.7) (clap (spell "c2 g2"))
+  , swell (clapSwell 0.6) (clap (spell "e2"))
+  , swell (gathering 4 0.75) (rest 4 <> phrase (breaking - 4) "e2" <> phrase (end - breaking) "c2")
+  , swell (climbSwell 12 0.5) (climb 12 (spell "f2 c3"))
+  , swell (climbSwell 14 0.5) (climb 14 (spell "b2 c3 f3"))
   ]
 
 piece :: Piece

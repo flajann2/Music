@@ -44,8 +44,8 @@ breaths low high (Horizontal line) = envelope (go 0 line)
   where
     go t ((d, Nothing) : more) = go (t + d) more
     go t sung@(_ : _) =
-      let (phrase, more) = span (\(_, x) -> not (null x)) sung
-          len = sum (fmap fst phrase)
+      let (breath, more) = span (\(_, x) -> not (null x)) sung
+          len = sum (fmap fst breath)
        in [(t, low), (t + len / 3, high), (t + len, low)] <> go (t + len) more
     go _ [] = []
 
@@ -61,24 +61,22 @@ key = transposeScale (-22) aeolian
 verse :: Time
 verse = 3
 
--- | An intonation, the reciting tone and a cadence.
-chant :: [Note 7] -> Note 7 -> [Note 7] -> Horizontal (Note 7)
+-- | An intonation in eighths, the reciting tone and a cadence in quarters.
+chant :: String -> Note 7 -> String -> Horizontal (Note 7)
 chant rise tone fall = intonation <> hit held tone <> turn <> cadence
   where
-    intonation = notes (1 / 8) rise
+    intonation = beats (1 / 8) rise
     turn = notes (1 / 8) [tone + 1, tone]
-    cadence = case reverse fall of
-      final : earlier -> notes (1 / 4) (reverse earlier) <> hit (1 / 2) final <> rest (1 / 4)
-      [] -> rest (1 / 4)
+    cadence = beats (1 / 4) fall
     held = verse - durationH intonation - durationH turn - durationH cadence
 
 -- | They settle, open, climb, and sink to the lowest notes of all.
 verses :: [Horizontal (Note 12)]
 verses = fmap (applyScale key) <$>
-  [ chant [0, 2, 3] 4 [3, 2, 1, 0]
-  , chant [0, 2, 3] 4 [5, 4, 2, 3]
-  , chant [2, 4, 5] 6 [5, 4, 3, 4]
-  , chant [4, 3, 1] 2 [1, 0, -2, 0]
+  [ chant "0 2 3" 4 "3 2 1 0@2 ~"
+  , chant "0 2 3" 4 "5 4 2 3@2 ~"
+  , chant "2 4 5" 6 "5 4 3 4@2 ~"
+  , chant "4 3 1" 2 "1 0 -2 0@2 ~"
   ]
 
 lastVerse :: Horizontal (Note 12)
@@ -97,23 +95,23 @@ end = homeAt + verse + 3
 
 -- | A chord for each whole note, lowest voice first, ending in D major. The
 -- singers breathe in the middle.
-chords :: [[Int]]
-chords =
-  [ [38, 45, 50, 53] -- D minor
-  , [34, 46, 50, 53] -- B flat
-  , [41, 48, 53, 57] -- F
-  , [36, 43, 48, 52] -- C
-  , [31, 46, 50, 55] -- G minor
-  , [33, 45, 50, 53] -- D minor over A
-  , [33, 45, 49, 52] -- A
-  , [38, 45, 50, 54] -- D major
+chords :: [[Note 12]]
+chords = fmap spell
+  [ "d3 a3 d4 f4" -- D minor
+  , "bf2 bf3 d4 f4" -- B flat
+  , "f3 c4 f4 a4" -- F
+  , "c3 g3 c4 e4" -- C
+  , "g2 bf3 d4 g4" -- G minor
+  , "a2 a3 d4 f4" -- D minor over A
+  , "a2 a3 cs4 e4" -- A
+  , "d3 a3 d4 fs4" -- D major
   ]
 
 -- | One voice of the chords, holding on where its note stays the same.
 choirVoice :: Int -> Horizontal (Note 12)
 choirVoice i = half (take 4 line) <> half (drop 4 line)
   where
-    line = [fromMidi p | ps <- chords, p <- take 1 (drop i ps)]
+    line = [p | ps <- chords, p <- take 1 (drop i ps)]
     half ps = breathe (horizontalSteps (tied ps))
     tied (p : ps) =
       let (same, others) = span (== p) ps
@@ -128,7 +126,7 @@ basses =
   rest aloneAt <> mconcat verses <> mconcat verses <> choirVoice 0 <> lastVerse
 baritones =
   rest togetherAt <> fmap (+ 7) (mconcat verses) <> choirVoice 1
-    <> rest (verse / 2) <> hit (verse / 2) (pitch "A2")
+    <> phrase verse "~ a3"
 tenors =
   rest (togetherAt + 2 * verse) <> fmap (+ 12) (mconcat (drop 2 verses)) <> choirVoice 2
 topTenors = rest choirAt <> choirVoice 3
@@ -136,16 +134,12 @@ topTenors = rest choirAt <> choirVoice 3
 -- | The lowest basses hum D and the A below it, silent under the chords.
 drone :: Horizontal [Note 12]
 drone =
-  hit choirAt (fmap pitch ["A1", "D2"])
-    <> rest (homeAt - choirAt)
-    <> hit (end - homeAt) (fmap pitch ["A1", "D2"])
+  phrase choirAt "[a2,d3]" <> rest (homeAt - choirAt) <> phrase (end - homeAt) "[a2,d3]"
 
 -- | Contrabasses, felt more than heard.
 ground :: Horizontal [Note 12]
 ground =
-  hit choirAt [pitch "D1"]
-    <> foldMap (\ps -> hit 1 (fmap fromMidi (take 1 ps))) chords
-    <> hit (end - homeAt) [pitch "D1"]
+  phrase choirAt "d2" <> notes 1 (fmap (take 1) chords) <> phrase (end - homeAt) "d2"
 
 ------------------------------------------------------------------------------
 
