@@ -86,6 +86,11 @@ open server hall gain = do
     , Message "/s_new" ([S hall, I hallNode, I 1, I 0] <> controls [("in", fromIntegral hallBus), ("gain", gain)])
     ]
 
+-- | Ends everything. SuperCollider 3.14.1 crashes as it quits if anything is left: it
+-- forgets its plugins before it is done with what they made.
+clear :: Message
+clear = Message "/g_freeAll" [I 0]
+
 controls :: [(String, Double)] -> [Arg]
 controls = concatMap (\(name, x) -> [S name, F x])
 
@@ -238,7 +243,7 @@ withSuperCollider wanted act = do
         let fade = do
               send Nothing [Message "/n_set" [I hallNode, S "gate", F 0]]
               threadDelay 450000
-              send Nothing [Message "/quit" []]
+              send Nothing [clear, Message "/quit" []]
         result <- act (synthOn server "SuperCollider") `onException` fade
         threadDelay (round (ringing * 1e6)) `onException` fade
         fade
@@ -345,7 +350,7 @@ renderScore font rate path play = do
   server <- newServer font send (pure ())
   open server recordingSynth 1
   end <- play (synthOn server "SuperCollider")
-  send (Just (end + ringing)) [Message "/c_set" [I 0, F 0]] -- it goes on until the last message
+  send (Just (end + ringing)) [clear] -- it goes on until the last message
   bundles <- sortOn fst . reverse <$> readIORef score
   let scorePath = path <> ".osc"
       one (t, messages) = let b = encodeBundle (round (t * 4294967296)) messages in B.int32BE (fromIntegral (BL.length b)) <> B.lazyByteString b
